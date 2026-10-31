@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """用户级设置（持久化在数据目录 saved_settings.json）。
 
-目前只有「检查更新的代理地址」：留空 = 自动探测（环境变量 / Windows 系统代理 / 直连）。
+保存「检查更新的代理地址」和「界面风格」（主题默认浅色）。
 写入沿用与 saved_presets.json 相同的"同目录临时文件 + os.replace"原子写法。
 """
 import json
@@ -11,6 +11,9 @@ import tempfile
 import paths
 
 SETTINGS_FILE = os.path.join(paths.data_dir(), "saved_settings.json")
+
+DEFAULT_THEME = "light"
+THEME_NAMES = ("light", "blue", "green", "purple", "dark", "system")
 
 
 def load_settings():
@@ -50,3 +53,20 @@ def set_update_proxy(value):
     data = load_settings()
     data["update_proxy"] = str(value or "").strip()
     save_settings(data)
+
+
+def get_theme():
+    """界面风格；未设置/损坏时默认浅色。"""
+    value = str(load_settings().get("theme") or "").strip().lower()
+    return value if value in THEME_NAMES else DEFAULT_THEME
+
+
+def set_theme(value):
+    """保存界面风格（未知值回退浅色）。"""
+    name = str(value or "").strip().lower()
+    if name not in THEME_NAMES:
+        name = DEFAULT_THEME
+    data = load_settings()
+    data["theme"] = name
+    save_settings(data)
+    return name

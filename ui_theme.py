@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""界面主题：跟随 Windows「应用模式」自动切换浅色/深色。
+"""界面主题：浅色（默认）、蓝色、绿色、紫色、深色、跟随系统。
 
-背景：应用原先只有浅色 QSS，Windows 深色模式会给未覆盖控件套深色 palette，
-出现半黑半白、白字白底。这里不再强制浅色，而是检测系统模式并提供完整深色调色板/QSS。
+每个主题同时提供 QPalette 与 QSS；浅色/彩色主题共用浅色版式，只替换颜色。
+默认浅色，不跟随 Windows 深色，除非用户在「设置」里选择「跟随系统」。
 """
 import os
 
@@ -11,6 +11,61 @@ from PySide6.QtGui import QColor, QPalette
 
 _IS_DARK = False
 _DETECTED = False
+_CURRENT_THEME = "light"
+_BASE_STYLE = None
+
+THEME_LABELS = {
+    "light": "浅色（默认）",
+    "blue": "蓝色",
+    "green": "绿色",
+    "purple": "紫色",
+    "dark": "深色",
+    "system": "跟随系统",
+}
+THEME_ORDER = ("light", "blue", "green", "purple", "dark", "system")
+
+# 彩色主题以浅色 QSS 为底，只替换这些颜色
+_COLOR_SCHEMES = {
+    "blue": {
+        "window": "#edf5ff", "text": "#1b2b45", "title": "#0f2a4a",
+        "border": "#b8cfe8", "muted": "#7b93ad", "accent": "#1d6fd8",
+        "hover": "#e3f0ff", "pressed": "#c7e2ff", "selected": "#d8e9ff",
+        "status": "#e7f1fc", "soft": "#dcebfa", "secondary_bg": "#eaf3fd",
+        "secondary_text": "#4a5f78", "button_text": "#1b2b45",
+    },
+    "green": {
+        "window": "#eef8f1", "text": "#1d3527", "title": "#14532d",
+        "border": "#b9d5c3", "muted": "#7d9b88", "accent": "#15803d",
+        "hover": "#e0f5e6", "pressed": "#c6ebd2", "selected": "#d9f2e1",
+        "status": "#e5f4ea", "soft": "#dcefe2", "secondary_bg": "#e7f5ec",
+        "secondary_text": "#466b52", "button_text": "#1d3527",
+    },
+    "purple": {
+        "window": "#f5f0fd", "text": "#2d2340", "title": "#4c1d95",
+        "border": "#d3c2ec", "muted": "#9685ae", "accent": "#7c3aed",
+        "hover": "#efe6ff", "pressed": "#e0d2ff", "selected": "#eadcff",
+        "status": "#f0e9fb", "soft": "#e8ddf7", "secondary_bg": "#f2ebfc",
+        "secondary_text": "#5f4b7a", "button_text": "#2d2340",
+    },
+}
+
+
+def theme_choices():
+    return [(name, THEME_LABELS[name]) for name in THEME_ORDER]
+
+
+def current_theme():
+    return _CURRENT_THEME
+
+
+def resolve_theme(name=None):
+    """把设置里的主题名解析成实际浅色/彩色/深色主题。"""
+    name = str(name or "light").strip().lower()
+    if name not in THEME_LABELS:
+        name = "light"
+    if name == "system":
+        return "dark" if detect_windows_dark(_application()) else "light"
+    return name
 
 
 def detect_windows_dark(app=None):
@@ -40,9 +95,11 @@ def is_dark():
 
 
 def set_dark(value):
-    global _IS_DARK, _DETECTED
+    global _IS_DARK, _DETECTED, _CURRENT_THEME
     _IS_DARK = bool(value)
     _DETECTED = True
+    # 兼容旧测试/调用：只切换深浅时，当前主题也同步，避免 QSS 仍停在 dark
+    _CURRENT_THEME = "dark" if _IS_DARK else "light"
 
 
 def light_palette():
@@ -112,10 +169,62 @@ def dark_palette():
     return palette
 
 
-def apply(app):
-    """在创建窗口前调用：检测系统模式并设置 palette / 标题栏基准。"""
-    dark = detect_windows_dark(app)
+def scheme_palette(theme):
+    """彩色主题的调色板：基于浅色调色板替换窗口/文字/强调色。"""
+    palette = light_palette()
+    scheme = _COLOR_SCHEMES.get(theme)
+    if not scheme:
+        return palette
+    mapping = {
+        QPalette.ColorRole.Window: scheme["window"],
+        QPalette.ColorRole.WindowText: scheme["text"],
+        QPalette.ColorRole.Base: "#ffffff",
+        QPalette.ColorRole.AlternateBase: scheme["hover"],
+        QPalette.ColorRole.ToolTipBase: "#ffffff",
+        QPalette.ColorRole.ToolTipText: scheme["text"],
+        QPalette.ColorRole.Text: scheme["text"],
+        QPalette.ColorRole.Button: "#ffffff",
+        QPalette.ColorRole.ButtonText: scheme["button_text"],
+        QPalette.ColorRole.Link: scheme["accent"],
+        QPalette.ColorRole.Highlight: scheme["accent"],
+        QPalette.ColorRole.HighlightedText: "#ffffff",
+        QPalette.ColorRole.PlaceholderText: scheme["muted"],
+        QPalette.ColorRole.Light: "#ffffff",
+        QPalette.ColorRole.Midlight: scheme["hover"],
+        QPalette.ColorRole.Mid: scheme["border"],
+        QPalette.ColorRole.Dark: scheme["muted"],
+        QPalette.ColorRole.Shadow: scheme["secondary_text"],
+    }
+    for role, value in mapping.items():
+        palette.setColor(role, QColor(value))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
+                 QPalette.ColorRole.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(scheme["muted"]))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Base,
+                     QColor(scheme["soft"]))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Button,
+                     QColor(scheme["soft"]))
+    return palette
+
+
+def apply(app, theme=None):
+    """应用主题（在创建窗口前调用）；theme 为空时读 saved_settings.json。"""
+    global _BASE_STYLE
+    if theme is None:
+        try:
+            import settings_store
+            theme = settings_store.get_theme()
+        except Exception:
+            theme = "light"
+    resolved = resolve_theme(theme)
+    dark = resolved == "dark"
     set_dark(dark)
+    globals()["_CURRENT_THEME"] = resolved
+    if _BASE_STYLE is None:
+        try:
+            _BASE_STYLE = app.style().name()
+        except Exception:
+            _BASE_STYLE = None
     try:
         app.styleHints().setColorScheme(
             Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
@@ -129,8 +238,12 @@ def apply(app):
             pass
         app.setPalette(dark_palette())
     else:
-        # 不用 style().standardPalette()：它会带上 Windows 主题的暖色/灰黄，导致右侧设置栏发黄
-        app.setPalette(light_palette())
+        try:
+            if _BASE_STYLE:
+                app.setStyle(_BASE_STYLE)
+        except Exception:
+            pass
+        app.setPalette(scheme_palette(resolved) if resolved in _COLOR_SCHEMES else light_palette())
     return dark
 
 
@@ -237,9 +350,49 @@ DARK_STYLESHEET = (
 )
 
 
-def stylesheet(dark=None):
-    dark = is_dark() if dark is None else bool(dark)
-    return DARK_STYLESHEET if dark else LIGHT_STYLESHEET
+_LIGHT_RECOLOR_KEYS = {
+    "#f3f5f8": "window",
+    "#1f2937": "text",
+    "#0f172a": "title",
+    "#334155": "title",
+    "#94a3b8": "muted",
+    "#64748b": "muted",
+    "#1e293b": "button_text",
+    "#0284c7": "accent",
+    "#e0f2fe": "hover",
+    "#bae6fd": "pressed",
+    "#eef2f7": "status",
+    "#cbd5e1": "border",
+    "#dbeafe": "selected",
+    "#e2e8f0": "soft",
+    "#f1f5f9": "secondary_bg",
+    "#475569": "secondary_text",
+}
+
+
+def colored_stylesheet(theme):
+    scheme = _COLOR_SCHEMES.get(theme)
+    if not scheme:
+        return LIGHT_STYLESHEET
+    text = LIGHT_STYLESHEET
+    for old, key in _LIGHT_RECOLOR_KEYS.items():
+        text = text.replace(old, scheme[key])
+    return text
+
+
+def stylesheet(dark=None, theme=None):
+    """兼容旧调用 stylesheet(True/False)；也支持 stylesheet(theme="blue")。"""
+    if isinstance(dark, str):
+        theme, dark = dark, None
+    if theme is None:
+        if dark is not None:
+            theme = "dark" if dark else "light"
+        else:
+            theme = _CURRENT_THEME
+    theme = resolve_theme(theme)
+    if theme == "dark":
+        return DARK_STYLESHEET
+    return colored_stylesheet(theme) if theme in _COLOR_SCHEMES else LIGHT_STYLESHEET
 
 
 _EXEC_LIGHT = {

@@ -121,6 +121,23 @@ class SettingsUiTests(StoreTestBase):
         self.assertLess(self.window.settings_button.x(), self.window.help_button.x(),
                         "「设置」应在「使用说明」左边")
 
+    def test_theme_combo_saves_and_applies_immediately(self):
+        dialog = self.window._create_settings_dialog()
+        try:
+            index = dialog.theme_combo.findData("blue")
+            self.assertGreaterEqual(index, 0)
+            dialog.theme_combo.setCurrentIndex(index)
+            dialog.proxy_edit.setText("")
+            self.assertTrue(self.window._save_settings(
+                dialog.proxy_edit, dialog.theme_combo, dialog))
+            self.assertEqual(settings_store.get_theme(), "blue")
+            self.assertIn("#edf5ff", self.window.styleSheet())
+            self.assertIn("已切换界面风格", self.window.log_box.toPlainText())
+        finally:
+            settings_store.set_theme("light")
+            self.window.apply_theme("light")
+            dialog.deleteLater()
+
     def test_dialog_prefills_saved_proxy_and_shows_path(self):
         settings_store.set_update_proxy(PROXY)
         dialog = self.window._create_settings_dialog()

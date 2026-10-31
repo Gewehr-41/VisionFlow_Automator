@@ -62,7 +62,7 @@ class DarkThemeTests(unittest.TestCase):
         try:
             ui_theme.detect_windows_dark = lambda app=None: False
             app = FakeApp()
-            self.assertFalse(ui_theme.apply(app))
+            self.assertFalse(ui_theme.apply(app, "light"))
             self.assertEqual(palette_holder["palette"].color(QPalette.ColorRole.Window).name(), "#f3f5f8")
             self.assertFalse(hasattr(app, "style_name"))
         finally:
@@ -109,7 +109,7 @@ class DarkThemeTests(unittest.TestCase):
         try:
             ui_theme.detect_windows_dark = lambda app=None: True
             app = FakeApp()
-            self.assertTrue(ui_theme.apply(app))
+            self.assertTrue(ui_theme.apply(app, "dark"))
             self.assertEqual(app.style_name, "Fusion")
             self.assertEqual(palette_holder["palette"].color(QPalette.ColorRole.Window).name(), "#1b2028")
             self.assertTrue(ui_theme.is_dark())

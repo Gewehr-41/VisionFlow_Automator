@@ -3457,8 +3457,20 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         """构建设置对话框（测试直接调用它检查预填/保存，不弹模态）。"""
         dialog = QDialog(self)
         dialog.setWindowTitle("设置")
-        dialog.resize(520, 220)
+        dialog.resize(560, 300)
         layout = QVBoxLayout(dialog)
+        theme_row = QHBoxLayout()
+        theme_label = QLabel("界面风格:")
+        theme_combo = QComboBox()
+        for value, label in ui_theme.theme_choices():
+            theme_combo.addItem(label, value)
+        current_theme = settings_store.get_theme()
+        theme_index = theme_combo.findData(current_theme)
+        theme_combo.setCurrentIndex(theme_index if theme_index >= 0 else 0)
+        theme_combo.setToolTip("浅色为默认；选择后保存会立即切换")
+        theme_row.addWidget(theme_label)
+        theme_row.addWidget(theme_combo, 1)
+        layout.addLayout(theme_row)
         hint = QLabel(
             "检查更新需要访问 GitHub。\n"
             "如果网络需要代理，在这里填写（例如 http://127.0.0.1:7892）。\n"
@@ -3477,15 +3489,55 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         cancel_button = QPushButton("取消")
         cancel_button.clicked.connect(dialog.reject)
         save_button = QPushButton("保存")
-        save_button.clicked.connect(lambda: self._save_update_proxy(edit, dialog))
+        save_button.clicked.connect(lambda: self._save_settings(edit, theme_combo, dialog))
         buttons.addWidget(cancel_button)
         buttons.addWidget(save_button)
         layout.addLayout(buttons)
         dialog.proxy_edit = edit
+        dialog.theme_combo = theme_combo
         return dialog
 
     def open_settings_dialog(self):
         self._create_settings_dialog().exec()
+
+    def _save_settings(self, edit, theme_combo, dialog=None):
+        """保存代理 + 界面风格；风格立即生效。"""
+        if not self._save_update_proxy(edit, dialog=None):
+            return False
+        theme = theme_combo.currentData() if theme_combo is not None else "light"
+        try:
+            saved_theme = settings_store.set_theme(theme)
+        except OSError as exc:
+            QMessageBox.warning(self, "保存失败", f"无法写入设置文件：{exc}")
+            return False
+        self.apply_theme(saved_theme)
+        label = dict(ui_theme.theme_choices()).get(saved_theme, saved_theme)
+        self.append_log(f"已切换界面风格：{label}。")
+        if dialog is not None:
+            dialog.accept()
+        return True
+
+    def apply_theme(self, theme=None):
+        """切换主题：更新 app palette / 当前窗口 QSS / 分组和执行状态颜色。"""
+        app = QApplication.instance()
+        if app is not None:
+            ui_theme.apply(app, theme)
+        self.setStyleSheet(ui_theme.stylesheet())
+        try:
+            self.refresh_task_list()
+        except Exception:
+            pass
+        try:
+            self._apply_execution_marks()
+        except Exception:
+            pass
+        ui_theme.apply_title_bar(self)
+        blueprint = getattr(self, "blueprint_window", None)
+        if blueprint is not None:
+            try:
+                ui_theme.apply_title_bar(blueprint)
+            except Exception:
+                pass
 
     def _save_update_proxy(self, edit, dialog=None):
         value = (edit.text() or "").strip()
@@ -3493,13 +3545,14 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             settings_store.set_update_proxy(value)
         except OSError as exc:
             QMessageBox.warning(self, "保存失败", f"无法写入设置文件：{exc}")
-            return
+            return False
         if value:
             self.append_log(f"已保存更新代理：{value}（下次检查更新时生效）。")
         else:
             self.append_log("已清空更新代理：恢复自动探测（环境变量 / 系统代理 / 直连）。")
         if dialog is not None:
             dialog.accept()
+        return True
 
     def show_about(self):
         data_dir = paths.data_dir()

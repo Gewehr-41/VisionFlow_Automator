@@ -45,6 +45,40 @@ def set_dark(value):
     _DETECTED = True
 
 
+def light_palette():
+    """浅色模式使用与 QSS 一致的调色板，避免 Windows 主题给滚动区/面板染上黄灰色。"""
+    palette = QPalette()
+    colors = {
+        QPalette.ColorRole.Window: "#f3f5f8",
+        QPalette.ColorRole.WindowText: "#1f2937",
+        QPalette.ColorRole.Base: "#ffffff",
+        QPalette.ColorRole.AlternateBase: "#f8fafc",
+        QPalette.ColorRole.ToolTipBase: "#ffffff",
+        QPalette.ColorRole.ToolTipText: "#1f2937",
+        QPalette.ColorRole.Text: "#1f2937",
+        QPalette.ColorRole.Button: "#ffffff",
+        QPalette.ColorRole.ButtonText: "#1e293b",
+        QPalette.ColorRole.BrightText: "#dc2626",
+        QPalette.ColorRole.Link: "#0284c7",
+        QPalette.ColorRole.Highlight: "#0284c7",
+        QPalette.ColorRole.HighlightedText: "#ffffff",
+        QPalette.ColorRole.PlaceholderText: "#94a3b8",
+        QPalette.ColorRole.Light: "#ffffff",
+        QPalette.ColorRole.Midlight: "#e2e8f0",
+        QPalette.ColorRole.Mid: "#cbd5e1",
+        QPalette.ColorRole.Dark: "#94a3b8",
+        QPalette.ColorRole.Shadow: "#64748b",
+    }
+    for role, value in colors.items():
+        palette.setColor(role, QColor(value))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
+                 QPalette.ColorRole.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#94a3b8"))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Base, QColor("#e2e8f0"))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Button, QColor("#e2e8f0"))
+    return palette
+
+
 def dark_palette():
     palette = QPalette()
     colors = {
@@ -62,6 +96,11 @@ def dark_palette():
         QPalette.ColorRole.Highlight: "#2563eb",
         QPalette.ColorRole.HighlightedText: "#ffffff",
         QPalette.ColorRole.PlaceholderText: "#64748b",
+        QPalette.ColorRole.Light: "#4b5563",
+        QPalette.ColorRole.Midlight: "#3f4a5a",
+        QPalette.ColorRole.Mid: "#334155",
+        QPalette.ColorRole.Dark: "#1f2937",
+        QPalette.ColorRole.Shadow: "#0b1220",
     }
     for role, value in colors.items():
         palette.setColor(role, QColor(value))
@@ -90,10 +129,8 @@ def apply(app):
             pass
         app.setPalette(dark_palette())
     else:
-        try:
-            app.setPalette(app.style().standardPalette())
-        except Exception:
-            pass
+        # 不用 style().standardPalette()：它会带上 Windows 主题的暖色/灰黄，导致右侧设置栏发黄
+        app.setPalette(light_palette())
     return dark
 
 

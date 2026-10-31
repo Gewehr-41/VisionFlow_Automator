@@ -32,6 +32,42 @@ class DarkThemeTests(unittest.TestCase):
         self.assertEqual(palette.color(QPalette.ColorRole.Text).name(), "#e5e7eb")
         self.assertEqual(palette.color(QPalette.ColorRole.WindowText).name(), "#e5e7eb")
 
+    def test_light_palette_is_clean_not_standard_warm(self):
+        palette = ui_theme.light_palette()
+        self.assertEqual(palette.color(QPalette.ColorRole.Window).name(), "#f3f5f8")
+        self.assertEqual(palette.color(QPalette.ColorRole.Base).name(), "#ffffff")
+        self.assertEqual(palette.color(QPalette.ColorRole.Text).name(), "#1f2937")
+
+    def test_apply_light_uses_light_palette(self):
+        palette_holder = {}
+
+        class FakeHints:
+            def setColorScheme(self, scheme):
+                self.scheme = scheme
+
+        class FakeApp:
+            def __init__(self):
+                self.hints = FakeHints()
+
+            def styleHints(self):
+                return self.hints
+
+            def setStyle(self, name):
+                self.style_name = name
+
+            def setPalette(self, palette):
+                palette_holder["palette"] = palette
+
+        old_detect = ui_theme.detect_windows_dark
+        try:
+            ui_theme.detect_windows_dark = lambda app=None: False
+            app = FakeApp()
+            self.assertFalse(ui_theme.apply(app))
+            self.assertEqual(palette_holder["palette"].color(QPalette.ColorRole.Window).name(), "#f3f5f8")
+            self.assertFalse(hasattr(app, "style_name"))
+        finally:
+            ui_theme.detect_windows_dark = old_detect
+
     def test_dark_group_and_execution_colors(self):
         ui_theme.set_dark(True)
         color = ui_theme.group_background("#e0f2fe")

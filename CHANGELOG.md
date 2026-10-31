@@ -16,6 +16,7 @@
   步骤列表均显示中文；JSON 内部仍保存英文 `type`，旧预设兼容。
 
 ### 修复
+- **修复 Windows 深色模式下半黑半白、文字丢失**：启动时强制 Qt 使用 Light 配色 + Fusion 风格 + 统一浅色调色板，并强制主窗口/蓝图窗口标题栏为浅色；QSS 未覆盖的控件也不会再用深色文字。
 - **修复类型专用字段修改后仍显示「已保存」**：`key_press` / `keyboard_move` / `drag` / `delay` /
   `condition` / `switch` / `loop` / `event` 的动态字段现在会正确切到「未应用」。
 

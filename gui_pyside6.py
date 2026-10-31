@@ -12,7 +12,8 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.window=false")
 
 import pygetwindow as gw
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Slot, Qt
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap, QBrush
+from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QIcon, QKeySequence,
+                       QPainter, QPalette, QPixmap)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -3209,6 +3210,10 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             snippets_save=self._save_presets,
         )
         self.blueprint_window.show()
+        try:
+            _force_light_title_bar(self.blueprint_window)
+        except Exception:
+            pass
         if repaired:
             self.append_log(f"已用蓝图图数据补齐 {repaired} 条缺失连线。")
 
@@ -3667,6 +3672,63 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         event.accept()
 
 
+def _light_palette():
+    """与现有浅色 QSS 配套的调色板，避免 Windows 深色模式把默认文字刷成白色。"""
+    palette = QPalette()
+    colors = {
+        QPalette.ColorRole.Window: "#f3f5f8",
+        QPalette.ColorRole.WindowText: "#1f2937",
+        QPalette.ColorRole.Base: "#ffffff",
+        QPalette.ColorRole.AlternateBase: "#f8fafc",
+        QPalette.ColorRole.ToolTipBase: "#ffffff",
+        QPalette.ColorRole.ToolTipText: "#1f2937",
+        QPalette.ColorRole.Text: "#1f2937",
+        QPalette.ColorRole.Button: "#ffffff",
+        QPalette.ColorRole.ButtonText: "#1e293b",
+        QPalette.ColorRole.BrightText: "#dc2626",
+        QPalette.ColorRole.Link: "#0284c7",
+        QPalette.ColorRole.Highlight: "#0284c7",
+        QPalette.ColorRole.HighlightedText: "#ffffff",
+        QPalette.ColorRole.PlaceholderText: "#94a3b8",
+    }
+    for role, value in colors.items():
+        palette.setColor(role, QColor(value))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
+                 QPalette.ColorRole.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#94a3b8"))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Base, QColor("#e2e8f0"))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Button, QColor("#e2e8f0"))
+    return palette
+
+
+def _apply_light_theme(app):
+    """强制应用浅色主题：Windows 深色模式不再把部分控件/文字变成深色。"""
+    try:
+        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    except Exception:
+        pass
+    try:
+        app.setStyle("Fusion")
+    except Exception:
+        pass
+    app.setPalette(_light_palette())
+
+
+def _force_light_title_bar(window):
+    """Windows 深色模式下把标题栏也固定为浅色（不支持的版本静默跳过）。"""
+    try:
+        import ctypes
+        hwnd = int(window.winId())
+        value = ctypes.c_int(0)
+        for attribute in (20, 19):       # DWMWA_USE_IMMERSIVE_DARK_MODE
+            result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(hwnd), attribute, ctypes.byref(value), ctypes.sizeof(value))
+            if result == 0:
+                break
+    except Exception:
+        pass
+
+
 def _apply_window_icon(app):
     """打包版有 app.ico 时，窗口/任务栏也用同一个图标；源码运行没有就跳过。"""
     icon_path = os.path.join(paths.resource_root(), "app.ico")
@@ -3679,6 +3741,8 @@ def _apply_window_icon(app):
 
 def main():
     app = QApplication(sys.argv)
+    # 应用自身是浅色 QSS；必须显式压住 Windows 深色模式，否则会出现半黑半白、白字白底
+    _apply_light_theme(app)
     try:
         cleanup_update_leftovers()
     except Exception:
@@ -3700,6 +3764,10 @@ def main():
     app.setApplicationVersion(config.APP_VERSION)
     window = PySide6ScriptWindow()
     window.show()
+    try:
+        _force_light_title_bar(window)
+    except Exception:
+        pass
     # 启动后自动检查一次更新：后台线程，超时/断网/限流都不影响使用（F11）
     if getattr(config, "CHECK_UPDATE_ON_START", True):
         window.start_update_check(manual=False)

@@ -13,6 +13,7 @@ from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget
 
 from main import run_task_queue
+import ui_theme
 
 class TaskItemDelegate(QStyledItemDelegate):
     HANDLE_WIDTH = 30
@@ -42,6 +43,9 @@ class TaskItemDelegate(QStyledItemDelegate):
         elif partial:
             fill = QColor("#0ea5e9") if hovered else QColor("#38bdf8")
             border = QColor("#ffffff")
+        elif ui_theme.is_dark():
+            fill = QColor("#334155") if hovered else QColor("#11151b")
+            border = QColor("#38bdf8") if hovered else QColor("#64748b")
         else:
             fill = QColor("#f0f9ff") if hovered else QColor("#ffffff")
             border = QColor("#0284c7") if hovered else QColor("#94a3b8")

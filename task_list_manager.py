@@ -11,6 +11,7 @@
 import uuid
 
 import step_types
+import ui_theme
 from copy import deepcopy
 
 from PySide6.QtCore import Qt, QTimer, Slot
@@ -148,7 +149,7 @@ class TaskListMixin:
         def make_group(group_id):
             group_label = group_names.get(group_id) or ("默认分组" if group_id == "group_default" else group_id)
             group = QTreeWidgetItem(["分组: " + str(group_label)])
-            group.setBackground(0, QColor(group_colors.get(group_id, "#e0f2fe")))
+            group.setBackground(0, ui_theme.group_background(group_colors.get(group_id, "#e0f2fe")))
             group.setData(0, Qt.UserRole, "group")
             group.setData(0, Qt.UserRole + 1, group_id)
             group.setFlags(group.flags() | Qt.ItemFlag.ItemIsAutoTristate | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsDragEnabled)

@@ -158,7 +158,8 @@ class GroupRowBackgroundGuardTests(unittest.TestCase):
     def test_checkbox_is_self_drawn_with_white_border(self):
         """Windows 11 原生样式不常驻绘制 QSS indicator，复选框必须由 delegate 自绘。"""
         widget_source = open("task_widgets.py", encoding="utf-8").read()
-        gui_source = open("gui_pyside6.py", encoding="utf-8").read()
+        gui_source = (open("gui_pyside6.py", encoding="utf-8").read()
+                      + open("ui_theme.py", encoding="utf-8").read())
         self.assertIn("def _paint_checkbox", widget_source)
         self.assertIn('border = QColor("#ffffff")', widget_source)
         self.assertIn("Qt.CheckState(int(state))", widget_source,

@@ -136,7 +136,8 @@ class L1GuardTests(unittest.TestCase):
                          "保存按钮应独立创建，不能再混在预设循环里")
 
     def test_qss_has_toolbutton_style(self):
-        source = open("gui_pyside6.py", encoding="utf-8").read()
+        source = (open("gui_pyside6.py", encoding="utf-8").read()
+                  + open("ui_theme.py", encoding="utf-8").read())
         self.assertIn('"QToolButton { min-height: 26px;', source)
         self.assertIn('"#secondaryButton {', source)
 

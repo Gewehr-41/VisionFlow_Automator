@@ -12,8 +12,7 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.window=false")
 
 import pygetwindow as gw
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Slot, Qt
-from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QIcon, QKeySequence,
-                       QPainter, QPalette, QPixmap)
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap, QBrush
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -49,6 +48,7 @@ from PySide6.QtWidgets import (
 
 import config
 import paths
+import ui_theme
 import step_types
 from main import reload_templates
 from tasks import (
@@ -1565,49 +1565,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         # ICON_DIR 指向自己的模板目录时，界面样式仍应正常。
         checked_indicator = os.path.join(paths.ICON_DIR, "checkbox_checked.svg").replace("\\", "/")
         indeterminate_indicator = os.path.join(paths.ICON_DIR, "checkbox_indeterminate.svg").replace("\\", "/")
-        self.setStyleSheet(
-            "QMainWindow { background: #f3f5f8; color: #1f2937; }"
-            "QGroupBox { border: 1px solid #cbd5e1; border-radius: 6px; margin-top: 10px; padding: 10px; font-weight: bold; }"
-            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #334155; }"
-            "#titleLabel { color: #0f172a; font-size: 18px; font-weight: bold; }"
-            "QPushButton { min-height: 26px; padding: 3px 10px; border: 1px solid #94a3b8; border-radius: 4px; background: #ffffff; color: #1e293b; }"
-            "QPushButton:hover { background: #e0f2fe; border-color: #0284c7; }"
-            "QPushButton:pressed { background: #bae6fd; }"
-            "QPushButton:disabled { color: #94a3b8; background: #e2e8f0; }"
-            "QToolButton { min-height: 26px; padding: 3px 10px; border: 1px solid #94a3b8; border-radius: 4px;"
-            " background: #ffffff; color: #1e293b; }"
-            "QToolButton:hover { background: #e0f2fe; border-color: #0284c7; }"
-            "QToolButton:pressed { background: #bae6fd; }"
-            "QToolButton:disabled { color: #94a3b8; background: #e2e8f0; }"
-            "QToolButton::menu-indicator { width: 0px; }"
-            "#secondaryButton { color: #475569; background: #f1f5f9; border-color: #cbd5e1; }"
-            "#secondaryButton:hover { background: #e2e8f0; border-color: #94a3b8; }"
-            "#statusBar { background: #eef2f7; border-top: 1px solid #cbd5e1; }"
-            "#statusLabel { color: #475569; font-weight: bold; padding: 1px 8px; border-radius: 9px; background: #e2e8f0; }"
-            "#statusLabel[statusKind=\"running\"] { color: #ffffff; background: #0284c7; }"
-            "#statusLabel[statusKind=\"paused\"] { color: #92400e; background: #fef3c7; }"
-            "#statusLabel[statusKind=\"error\"] { color: #ffffff; background: #dc2626; }"
-            "#statusLabel[statusKind=\"done\"] { color: #ffffff; background: #16a34a; }"
-            "#statusLabel[statusKind=\"stopped\"] { color: #475569; background: #e2e8f0; }"
-            "#statusInfo { color: #64748b; }"
-            "#editorState { color: #475569; font-weight: bold; padding: 1px 10px; border-radius: 9px;"
-            " background: #e2e8f0; }"
-            "#editorState[stateKind=\"dirty\"] { color: #92400e; background: #fef3c7; }"
-            "#editorState[stateKind=\"saved\"] { color: #166534; background: #dcfce7; }"
-            "#emptyState { color: #94a3b8; font-size: 13px; padding: 16px; }"
-            "#runProgress { min-height: 18px; max-height: 20px; border: 1px solid #cbd5e1; border-radius: 5px;"
-            " background: #ffffff; color: #334155; text-align: center; font-weight: bold; }"
-            "#runProgress::chunk { background: #0284c7; border-radius: 4px; }"
-            "QLineEdit, QPlainTextEdit, QComboBox, QTreeWidget { border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffff; padding: 4px; }"
-            "QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QTreeWidget:focus { border-color: #0284c7; }"
-            "QTreeWidget { padding: 6px; }"
-            "QTreeWidget::item { padding: 4px; }"
-            "QTreeWidget::item:selected { background: #dbeafe; color: #0f172a; }"
-            # 复选框由 TaskItemDelegate 自绘（Windows 11 原生样式下 QSS indicator 在组行上
-            # 不会常驻绘制，只有悬浮才出现）；这里只保留 20px 占位，避免文字位置变化。
-            "QTreeWidget::indicator { width: 20px; height: 20px; background: transparent; border: none; image: none; }"
-            "QSplitter::handle { background: #cbd5e1; }"
-        )
+        self.setStyleSheet(ui_theme.stylesheet())
 
     def _load_modes(self):
         modes = ["custom"] + sorted(USER_PRESETS)
@@ -3211,7 +3169,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         )
         self.blueprint_window.show()
         try:
-            _force_light_title_bar(self.blueprint_window)
+            ui_theme.apply_title_bar(self.blueprint_window)
         except Exception:
             pass
         if repaired:
@@ -3350,16 +3308,6 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         self.progress_bar.setValue(0)
         self.progress_bar.setFormat("%v / %m 步")
 
-    _EXEC_STATE_STYLE = {
-        # id 状态 -> (背景色, 前景色, 是否加粗)
-        "running": ("#dbeafe", "", True),
-        "success": ("", "#15803d", False),
-        "skipped": ("", "#15803d", False),
-        "failed": ("#fee2e2", "#b91c1c", False),
-        "timeout": ("#fee2e2", "#b91c1c", False),
-        "error": ("#fee2e2", "#b91c1c", False),
-    }
-
     def _apply_execution_marks(self):
         """按 execution_states 重绘步骤行颜色（列表刷新重建 item 后也要恢复）。
 
@@ -3378,7 +3326,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             item = self._find_task_item(index)
             if item is None:
                 continue
-            style = self._EXEC_STATE_STYLE.get(states.get(str(TASKS[index].get("id"))))
+            style = ui_theme.execution_style(states.get(str(TASKS[index].get("id"))))
             background = QBrush(QColor(style[0])) if style and style[0] else QBrush()
             foreground = QBrush(QColor(style[1])) if style and style[1] else QBrush()
             item.setBackground(0, background)
@@ -3672,63 +3620,6 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         event.accept()
 
 
-def _light_palette():
-    """与现有浅色 QSS 配套的调色板，避免 Windows 深色模式把默认文字刷成白色。"""
-    palette = QPalette()
-    colors = {
-        QPalette.ColorRole.Window: "#f3f5f8",
-        QPalette.ColorRole.WindowText: "#1f2937",
-        QPalette.ColorRole.Base: "#ffffff",
-        QPalette.ColorRole.AlternateBase: "#f8fafc",
-        QPalette.ColorRole.ToolTipBase: "#ffffff",
-        QPalette.ColorRole.ToolTipText: "#1f2937",
-        QPalette.ColorRole.Text: "#1f2937",
-        QPalette.ColorRole.Button: "#ffffff",
-        QPalette.ColorRole.ButtonText: "#1e293b",
-        QPalette.ColorRole.BrightText: "#dc2626",
-        QPalette.ColorRole.Link: "#0284c7",
-        QPalette.ColorRole.Highlight: "#0284c7",
-        QPalette.ColorRole.HighlightedText: "#ffffff",
-        QPalette.ColorRole.PlaceholderText: "#94a3b8",
-    }
-    for role, value in colors.items():
-        palette.setColor(role, QColor(value))
-    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
-                 QPalette.ColorRole.ButtonText):
-        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#94a3b8"))
-    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Base, QColor("#e2e8f0"))
-    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Button, QColor("#e2e8f0"))
-    return palette
-
-
-def _apply_light_theme(app):
-    """强制应用浅色主题：Windows 深色模式不再把部分控件/文字变成深色。"""
-    try:
-        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
-    except Exception:
-        pass
-    try:
-        app.setStyle("Fusion")
-    except Exception:
-        pass
-    app.setPalette(_light_palette())
-
-
-def _force_light_title_bar(window):
-    """Windows 深色模式下把标题栏也固定为浅色（不支持的版本静默跳过）。"""
-    try:
-        import ctypes
-        hwnd = int(window.winId())
-        value = ctypes.c_int(0)
-        for attribute in (20, 19):       # DWMWA_USE_IMMERSIVE_DARK_MODE
-            result = ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                ctypes.c_void_p(hwnd), attribute, ctypes.byref(value), ctypes.sizeof(value))
-            if result == 0:
-                break
-    except Exception:
-        pass
-
-
 def _apply_window_icon(app):
     """打包版有 app.ico 时，窗口/任务栏也用同一个图标；源码运行没有就跳过。"""
     icon_path = os.path.join(paths.resource_root(), "app.ico")
@@ -3742,7 +3633,7 @@ def _apply_window_icon(app):
 def main():
     app = QApplication(sys.argv)
     # 应用自身是浅色 QSS；必须显式压住 Windows 深色模式，否则会出现半黑半白、白字白底
-    _apply_light_theme(app)
+    ui_theme.apply(app)
     try:
         cleanup_update_leftovers()
     except Exception:
@@ -3765,7 +3656,7 @@ def main():
     window = PySide6ScriptWindow()
     window.show()
     try:
-        _force_light_title_bar(window)
+        ui_theme.apply_title_bar(window)
     except Exception:
         pass
     # 启动后自动检查一次更新：后台线程，超时/断网/限流都不影响使用（F11）

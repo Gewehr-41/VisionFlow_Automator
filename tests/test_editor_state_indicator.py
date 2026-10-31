@@ -129,7 +129,8 @@ class EditorStateIndicatorTests(unittest.TestCase):
 
 class EditorStateIndicatorGuardTests(unittest.TestCase):
     def test_signals_and_qss_exist(self):
-        source = open("gui_pyside6.py", encoding="utf-8").read()
+        source = (open("gui_pyside6.py", encoding="utf-8").read()
+                  + open("ui_theme.py", encoding="utf-8").read())
         self.assertIn("def _connect_editor_dirty_signals", source)
         self.assertIn('"description_edit", "template_edit"', source)
         self.assertIn('"#editorState[stateKind=\\"dirty\\"]', source)

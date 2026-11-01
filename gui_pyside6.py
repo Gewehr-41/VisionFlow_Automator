@@ -3563,7 +3563,8 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             f"VisionFlow Automator v{config.APP_VERSION}\n\n"
             f"程序目录：{app_dir}\n"
             f"数据目录：{data_dir}\n\n"
-            "基于 PySide6 + OpenCV + PyAutoGUI 的视觉识别自动化脚本工具。",
+            "基于 PySide6 + OpenCV + PyAutoGUI 的视觉识别自动化脚本工具。\n" 
+            "来自B站：Gewehr-41",
         )
 
     def open_help(self):

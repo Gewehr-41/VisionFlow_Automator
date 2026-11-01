@@ -43,7 +43,7 @@ class UpdateInfo:
                  download_url="", release_name="", error=None,
                  asset_url="", asset_name="", asset_size=0,
                  delta_url="", delta_name="", delta_size=0, delta_base_version="",
-                 full_url="", full_name="", full_size=0):
+                 full_url="", full_name="", full_size=0, delta_assets=None):
         self.has_update = has_update
         self.remote_version = remote_version
         self.current_version = current_version
@@ -62,6 +62,8 @@ class UpdateInfo:
         self.full_url = full_url
         self.full_name = full_name
         self.full_size = int(full_size or 0)
+        # 链式更新：最新 Release 里所有可用的 delta 边（每条含 base/target/url）
+        self.delta_assets = list(delta_assets or [])
 
     def __repr__(self):
         return (f"UpdateInfo(has_update={self.has_update}, remote={self.remote_version!r}, "
@@ -214,6 +216,19 @@ _DELTA_FROM = re.compile(r"from[_-]?v?([0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
 _ANY_VERSION = re.compile(r"v?([0-9]+\.[0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
 
 
+_DELTA_TO = re.compile(r"to[_-]?v?([0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
+
+
+def delta_target_version_from_name(name):
+    """从增量包文件名解析目标版本；没有 to_v 时取最后一个版本号。"""
+    text = str(name or "")
+    match = _DELTA_TO.search(text)
+    if match:
+        return match.group(1)
+    versions = _ANY_VERSION.findall(text)
+    return versions[-1] if len(versions) >= 2 else ""
+
+
 def delta_base_version_from_name(name):
     """从增量包文件名解析 base 版本。
 
@@ -229,11 +244,16 @@ def delta_base_version_from_name(name):
 
 
 def _asset_entry(item):
-    return {
+    name = str(item.get("name") or "update.zip")
+    entry = {
         "url": str(item.get("browser_download_url") or ""),
-        "name": str(item.get("name") or "update.zip"),
+        "name": name,
         "size": int(item.get("size") or 0),
     }
+    if "delta" in name.lower():
+        entry["base_version"] = delta_base_version_from_name(name)
+        entry["target_version"] = delta_target_version_from_name(name)
+    return entry
 
 
 def pick_update_assets(assets, current_version=""):
@@ -258,9 +278,11 @@ def pick_update_assets(assets, current_version=""):
     # 真正的 base/payload 校验在下载后 prepare_update_package 里做。
     if delta is None and not full and delta_candidates:
         delta = delta_candidates[0]
+    delta_assets = [_asset_entry(item) for item in delta_candidates]
     return {
         "full": _asset_entry(full) if full else None,
         "delta": _asset_entry(delta) if delta else None,
+        "deltas": delta_assets,
     }
 
 
@@ -469,6 +491,7 @@ def check_for_update(current=None, repo=None, timeout=None, proxy=None, opener=N
             info.delta_name = delta["name"]
             info.delta_size = delta["size"]
             info.delta_base_version = delta_base_version_from_name(delta["name"])
+        info.delta_assets = assets.get("deltas", [])
         # 默认选择：有匹配当前版本的 delta 就用 delta，否则 full；GUI 会再结合本地 manifest 校验
         chosen = delta or full
         if chosen:

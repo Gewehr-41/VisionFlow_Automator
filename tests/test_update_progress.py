@@ -87,7 +87,7 @@ class UpdateProgressGuardTests(unittest.TestCase):
         self.assertIn("更新包下载 ", source)
         self.assertIn("更新包下载中", source)
         self.assertIn("def _restore_step_progress", source)
-        self.assertIn("_set_update_download_progress(0, 0)", source)
+        self.assertIn("_set_update_download_progress(0, self._update_download_total)", source)
 
 
 if __name__ == "__main__":

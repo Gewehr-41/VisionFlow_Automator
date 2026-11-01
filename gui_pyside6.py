@@ -92,7 +92,8 @@ from update_ui import (UpdateCheckRunner, UpdateDownloadRunner, ask_update_choic
                        build_delta_update_helper, build_update_helper, can_auto_update,
                        choose_update_asset, cleanup_update_leftovers,
                        extract_update_zip, launch_update_helper, notify_update,
-                       prepare_update_package, report_check_failure)
+                       plan_update_route, prepare_update_chain, prepare_update_package,
+                       report_check_failure)
 import snippets as snippet_store
 import settings_store
 from execution_control import ExecutionControlMixin
@@ -3027,25 +3028,42 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         if runner is not None:
             self.append_log("更新包正在下载，请稍候…")
             return
-        asset = choose_update_asset(result, paths.app_root())
-        if asset is None:
-            QMessageBox.warning(self, "无法更新", "Release 里没有可用的更新包。")
+        route = plan_update_route(result, paths.app_root())
+        if route is None:
+            QMessageBox.warning(self, "无法更新", "Release 里没有与当前版本匹配的更新包。")
             return
+        self._update_info = result
+        self._update_route = route
+        self._update_assets = list(route.get("assets") or [route])
+        self._update_zip_paths = []
+        self._update_asset_index = 0
+        self._update_completed_bytes = 0
+        self._update_download_logged = -10
+        self._update_download_total = sum(
+            int(asset.get("size", 0) or 0) for asset in self._update_assets)
+        self.append_log(
+            f"开始下载更新：{'链式增量（%d 段）' % len(self._update_assets) if route.get('kind') == 'chain' else ('增量包' if route.get('kind') == 'delta' else '完整包')}")
+        self._set_status("running", "下载更新")
+        self._set_update_download_progress(0, self._update_download_total)
+        self._begin_next_update_download()
+
+    def _begin_next_update_download(self):
+        index = self._update_asset_index
+        if index >= len(self._update_assets):
+            self._finish_downloaded_update()
+            return
+        asset = self._update_assets[index]
         destination = os.path.join(
             tempfile.gettempdir(),
-            "vf_update_" + time.strftime("%Y%m%d_%H%M%S") + ".zip")
+            f"vf_update_{time.strftime('%Y%m%d_%H%M%S')}_{index}.zip")
         self._update_download_path = destination
-        self._update_info = result
-        self._update_asset_kind = asset.get("kind", "full")
         self._update_download_logged = -10
         runner = UpdateDownloadRunner(self)
         runner.progress.connect(self._on_update_download_progress)
         runner.finished.connect(self._on_update_download_finished)
         self._update_download_runner = runner
-        kind_text = "增量更新包" if self._update_asset_kind == "delta" else "完整更新包"
-        self.append_log(f"开始下载{kind_text}：{asset.get('name') or asset.get('url')}")
-        self._set_status("running", "下载更新")
-        self._set_update_download_progress(0, 0)   # 底部进度条改为「下载进度」
+        total = len(self._update_assets)
+        self.append_log(f"  下载第 {index + 1}/{total} 个更新包：{asset.get('name') or asset.get('url')}")
         runner.start(asset["url"], destination)
 
     def _set_update_download_progress(self, downloaded, total):
@@ -3070,43 +3088,67 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             self._refresh_idle_progress()
 
     def _on_update_download_progress(self, downloaded, total):
-        self._set_update_download_progress(downloaded, total)
-        if total:
-            percent = int(downloaded * 100 / total)
+        completed = int(getattr(self, "_update_completed_bytes", 0) or 0)
+        overall_total = int(getattr(self, "_update_download_total", 0) or 0)
+        overall_done = completed + downloaded
+        self._set_update_download_progress(overall_done, overall_total or (completed + total))
+        if overall_total:
+            percent = int(overall_done * 100 / overall_total)
             if percent < self._update_download_logged + 10 and percent < 100:
                 return
             self._update_download_logged = percent
-            self.append_log(f"  更新包下载 {percent}%（{downloaded / 1024 / 1024:.1f}/"
-                            f"{total / 1024 / 1024:.1f} MB）")
+            self.append_log(f"  更新包下载 {percent}%（{overall_done / 1024 / 1024:.1f}/"
+                            f"{overall_total / 1024 / 1024:.1f} MB）")
         else:
             if downloaded // (5 * 1024 * 1024) > self._update_download_logged:
                 self._update_download_logged = downloaded // (5 * 1024 * 1024)
-                self.append_log(f"  更新包已下载 {downloaded / 1024 / 1024:.1f} MB")
+                self.append_log(f"  更新包已下载 {overall_done / 1024 / 1024:.1f} MB")
 
     def _on_update_download_finished(self, outcome):
         self._update_download_runner = None
-        self._set_status("idle")
         if outcome.get("error"):
             self.append_log(f"更新包下载失败：{outcome['error']}")
             self._restore_step_progress()
+            self._set_status("idle")
             QMessageBox.warning(self, "下载失败",
                                 f"更新包下载失败：\n{outcome['error']}\n\n也可以打开发布页手动下载。")
             return
         zip_path = outcome.get("path")
+        self._update_zip_paths.append(zip_path)
+        try:
+            self._update_completed_bytes += os.path.getsize(zip_path)
+        except OSError:
+            self._update_completed_bytes += int(self._update_assets[self._update_asset_index].get("size", 0) or 0)
         self.append_log(f"更新包下载完成：{zip_path}")
+        self._update_asset_index += 1
+        if self._update_asset_index < len(self._update_assets):
+            self._begin_next_update_download()
+            return
+        self._finish_downloaded_update()
+
+    def _finish_downloaded_update(self):
         package = None
         try:
             stage_root = tempfile.mkdtemp(prefix="vf_update_stage_")
-            package = prepare_update_package(zip_path, stage_root, paths.app_root())
+            if self._update_route.get("kind") == "chain":
+                package = prepare_update_chain(
+                    self._update_zip_paths, stage_root, paths.app_root(),
+                    target_version=getattr(self._update_info, "remote_version", ""))
+            else:
+                package = prepare_update_package(
+                    self._update_zip_paths[0], stage_root, paths.app_root())
             update_root = package["root"]
         except RuntimeError as exc:
             self.append_log(f"更新包校验失败：{exc}")
             self._restore_step_progress()
+            self._set_status("idle")
             QMessageBox.warning(self, "更新包无效", str(exc))
             return
         version = getattr(self._update_info, "remote_version", "")
-        is_delta = bool(package and package.get("kind") == "delta")
-        mode_text = "增量更新" if is_delta else "完整更新"
+        if self._update_route.get("kind") == "chain":
+            mode_text = f"链式增量更新（{len(self._update_zip_paths)} 段）"
+        else:
+            mode_text = "增量更新" if package.get("kind") == "delta" else "完整更新"
         answer = QMessageBox.question(
             self, "更新已下载",
             f"新版本 {version} 已下载并校验（{mode_text}）。\n\n"
@@ -3115,9 +3157,11 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes)
         if answer != QMessageBox.StandardButton.Yes:
-            self.append_log(f"已取消安装；更新包保留在 {zip_path}")
+            self.append_log("已取消安装；更新包保留在临时目录")
             self._restore_step_progress()
+            self._set_status("idle")
             return
+        zip_path = self._update_zip_paths[0] if len(self._update_zip_paths) == 1 else None
         self._install_update(update_root, zip_path, package)
 
     def _install_update(self, update_root, zip_path=None, package=None):

@@ -132,6 +132,232 @@ def choose_update_asset(result, install_dir):
     return None
 
 
+def _version_tuple(text):
+    return update_check.parse_version(text)
+
+
+def _full_asset(result):
+    url = getattr(result, "full_url", "")
+    if not url:
+        return None
+    return {
+        "url": url,
+        "name": getattr(result, "full_name", "") or "update.zip",
+        "size": int(getattr(result, "full_size", 0) or 0),
+        "kind": update_manifest.KIND_FULL,
+    }
+
+
+def plan_update_route(result, install_dir):
+    """规划更新：完整包 / 单个 delta / 多段 delta 链。
+
+    返回：
+      {"kind": "full", ...}
+      {"kind": "delta", "asset": {...}}
+      {"kind": "chain", "assets": [...]}
+    没有可用路线返回 None。
+    """
+    full = _full_asset(result)
+    local = update_manifest.load_local_manifest(install_dir)
+    if not local:
+        return full
+
+    local_version = _version_tuple(local.get("version"))
+    target_version = _version_tuple(getattr(result, "remote_version", ""))
+    if not local_version or not target_version:
+        return full
+
+    edges = []
+    for asset in getattr(result, "delta_assets", []) or []:
+        base = asset.get("base_version") or update_check.delta_base_version_from_name(
+            asset.get("name", ""))
+        target = asset.get("target_version") or update_check.delta_target_version_from_name(
+            asset.get("name", ""))
+        base_key = _version_tuple(base)
+        target_key = _version_tuple(target)
+        if not base_key or not target_key or target_key <= base_key:
+            continue
+        edges.append({
+            "base": base,
+            "target": target,
+            "base_key": base_key,
+            "target_key": target_key,
+            "url": asset.get("url", ""),
+            "name": asset.get("name", "delta.zip"),
+            "size": int(asset.get("size", 0) or 0),
+        })
+    if not edges:
+        return full
+
+    # Dijkstra：优先总下载量，再优先段数；段数少但仍下载更多的路线不选
+    import heapq
+    distances = {local_version: (0, 0)}
+    previous = {}
+    heap = [(0, 0, local_version)]
+    while heap:
+        cost, hops, node = heapq.heappop(heap)
+        if node == target_version:
+            break
+        if distances.get(node) != (cost, hops):
+            continue
+        for edge in edges:
+            if edge["base_key"] != node:
+                continue
+            next_node = edge["target_key"]
+            candidate = (cost + edge["size"], hops + 1)
+            if next_node not in distances or candidate < distances[next_node]:
+                distances[next_node] = candidate
+                previous[next_node] = (node, edge)
+                heapq.heappush(heap, (candidate[0], candidate[1], next_node))
+
+    if target_version not in distances:
+        return full
+    path = []
+    node = target_version
+    while node != local_version:
+        parent, edge = previous[node]
+        path.append(edge)
+        node = parent
+    path.reverse()
+    total = sum(edge["size"] for edge in path)
+
+    # 完整包比链路还小时，直接用完整包
+    if full and full["size"] and full["size"] <= total:
+        return full
+    if len(path) == 1:
+        edge = path[0]
+        return {
+            "kind": update_manifest.KIND_DELTA,
+            "url": edge["url"],
+            "name": edge["name"],
+            "size": edge["size"],
+            "base_version": edge["base"],
+            "target_version": edge["target"],
+        }
+    return {
+        "kind": "chain",
+        "assets": [
+            {
+                "url": edge["url"],
+                "name": edge["name"],
+                "size": edge["size"],
+                "base_version": edge["base"],
+                "target_version": edge["target"],
+            }
+            for edge in path
+        ],
+        "size": total,
+    }
+
+
+def extract_delta_package(zip_path, extract_root):
+    """提取并校验单个 delta，但不校验本地 base（链式中间段不能对照本地安装）。"""
+    target = _extract_zip_safely(zip_path, extract_root)
+    root = target
+    manifest_path = root / update_manifest.MANIFEST_NAME
+    if not manifest_path.is_file():
+        raise RuntimeError("增量包根目录缺少 update_manifest.json")
+    manifest = update_manifest.read_manifest(manifest_path)
+    if str(manifest.get("kind") or "") != update_manifest.KIND_DELTA:
+        raise RuntimeError("链式更新只接受增量包")
+    if not (root / update_manifest.PAYLOAD_DIR).is_dir():
+        raise RuntimeError("增量包缺少 payload 目录")
+    errors = update_manifest.verify_payload(root, manifest)
+    if errors:
+        raise RuntimeError("增量包校验失败：" + "；".join(errors[:5]))
+    return root, manifest
+
+
+def _normalized_version(text):
+    return _version_tuple(text)
+
+
+def prepare_update_chain(zip_paths, extract_root, install_dir, target_version=""):
+    """把多段 delta 合并成一个合成 delta，供现有单包助手一次安装。
+
+    要求本地 manifest 是首段 base，且每段 target == 下一段 base；最后一版作为目标。
+    返回与 prepare_update_package 相同的结构。
+    """
+    if not zip_paths:
+        raise RuntimeError("没有增量包")
+    local = update_manifest.load_local_manifest(install_dir)
+    if not local:
+        raise RuntimeError("当前安装缺少 update_manifest.json，不能链式更新")
+    root = Path(extract_root)
+    root.mkdir(parents=True, exist_ok=True)
+
+    stages = []
+    for index, zip_path in enumerate(zip_paths):
+        stage_root, manifest = extract_delta_package(zip_path, root / f"stage_{index}")
+        stages.append((stage_root, manifest))
+
+    local_version = _normalized_version(local.get("version"))
+    expected_target = _normalized_version(target_version) if target_version else ()
+    previous_version = local_version
+    for index, (stage_root, manifest) in enumerate(stages):
+        base = manifest.get("base_version")
+        version = manifest.get("version")
+        if _normalized_version(base) != previous_version:
+            raise RuntimeError(
+                f"增量链断开：第 {index + 1} 段 base={base}，期望 {local.get('version') if index == 0 else previous_version}")
+        previous_version = _normalized_version(version)
+    final_manifest = stages[-1][1]
+    final_version = _normalized_version(final_manifest.get("version"))
+    if expected_target and final_version != expected_target:
+        raise RuntimeError(f"增量链目标版本不一致：链末 {final_manifest.get('version')}，期望 {target_version}")
+
+    local_hashes = {item["path"]: item.get("sha256") for item in local.get("files", [])}
+    final_hashes = {item["path"]: item.get("sha256") for item in final_manifest.get("files", [])}
+    changed = sorted(path for path, digest in final_hashes.items()
+                     if local_hashes.get(path) != digest)
+    deleted = sorted(path for path in local_hashes if path not in final_hashes)
+
+    sources = {}
+    deleted_seen = set()
+    for stage_root, manifest in stages:
+        for relative in manifest.get("changed") or []:
+            sources[relative] = stage_root / update_manifest.PAYLOAD_DIR / relative
+        for relative in manifest.get("deleted") or []:
+            sources.pop(relative, None)
+            deleted_seen.add(relative)
+
+    missing = [path for path in deleted if path not in deleted_seen]
+    if missing:
+        raise RuntimeError("增量链缺少删除操作：" + "；".join(missing[:5]))
+
+    merged_root = root / "merged"
+    payload_root = merged_root / update_manifest.PAYLOAD_DIR
+    merged_root.mkdir(parents=True, exist_ok=True)
+    for relative in changed:
+        source = sources.get(relative)
+        if source is None or not source.is_file():
+            raise RuntimeError(f"增量链缺少最终文件：{relative}")
+        target = payload_root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        expected = final_hashes.get(relative)
+        if expected and update_manifest.sha256_file(target) != expected:
+            raise RuntimeError(f"增量链合并后文件校验失败：{relative}")
+
+    merged = dict(final_manifest)
+    merged.update({
+        "kind": update_manifest.KIND_DELTA,
+        "base_version": str(local.get("version") or ""),
+        "version": str(final_manifest.get("version") or ""),
+        "changed": changed,
+        "deleted": deleted,
+        "files": list(final_manifest.get("files") or []),
+    })
+    update_manifest.write_manifest(merged_root, merged)
+    return {
+        "kind": update_manifest.KIND_DELTA,
+        "root": merged_root,
+        "manifest": merged,
+        "changed": changed,
+        "deleted": deleted,
+    }
+
+
 def _extract_zip_safely(zip_path, target_root):
     target_root = Path(target_root)
     target_root.mkdir(parents=True, exist_ok=True)

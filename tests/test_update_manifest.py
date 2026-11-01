@@ -156,6 +156,17 @@ class AssetSelectionTests(unittest.TestCase):
         legacy = update_check.pick_update_asset(assets)
         self.assertEqual(legacy["url"], "u-full")
 
+    def test_pick_update_assets_exposes_all_delta_edges(self):
+        assets = [
+            {"name": "delta_from_v0.5.3_to_v0.5.4.zip", "browser_download_url": "u1", "size": 10},
+            {"name": "delta_from_v0.5.4_to_v0.5.5.zip", "browser_download_url": "u2", "size": 20},
+        ]
+        selected = update_check.pick_update_assets(assets, current_version="0.5.3")
+        self.assertEqual(len(selected["deltas"]), 2)
+        self.assertEqual(selected["deltas"][0]["base_version"], "0.5.3")
+        self.assertEqual(selected["deltas"][0]["target_version"], "0.5.4")
+        self.assertEqual(selected["deltas"][1]["base_version"], "0.5.4")
+
     def test_release_with_only_delta_still_has_asset(self):
         assets = [
             {"name": "delta_v0.5.4_to_v0.5.5.zip", "browser_download_url": "u-delta"},

@@ -169,6 +169,26 @@ python build_package.py --full-zip
 找不到时只保留程序文件夹，并在日志里提示：可手动 `--full-zip`，或用 `--delta-from <上一版.zip>` 指定基准。
 上一版完整包/增量包放在同一目录即可。
 
+### 2.2 链式更新
+
+如果最新 Release 同时上传了多段 delta，例如：
+
+```text
+delta_from_v0.5.3_to_v0.5.4.zip
+delta_from_v0.5.4_to_v0.5.5.zip
+delta_from_v0.5.5_to_v0.5.8.zip
+```
+
+且这些资产都挂在**最新 Release**下，客户端会：
+
+1. 读取本地 `update_manifest.json` 的版本；
+2. 在 delta 资产里规划一条到最新版本的路径；
+3. 依次下载每一段；
+4. 客户端合并成一个合成增量包，**只重启一次**应用；
+5. 任意一段 base/目标/哈希不匹配就回退完整包或报错。
+
+没有可用链或链断开时，仍以完整包兜底。
+
 Release 上传两个 zip 后：
 
 - 新版客户端本地有匹配的 `update_manifest.json` 时，走**增量更新**（只下载变化文件，通常几 MB）；

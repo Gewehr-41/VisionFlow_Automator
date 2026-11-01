@@ -21,7 +21,8 @@
 用法
 ----
     python build_package.py                # 构建 + 部署（保留分发目录里的数据文件）
-    python build_package.py --zip          # 再打一个 zip，便于发给别人
+    python build_package.py --zip          # 再打一个 zip；同目录有上一版 zip 时会自动生成增量包
+    python build_package.py --zip --delta-from <上一版.zip>  # 显式指定增量基准
     python build_package.py --sync-data    # 把工程里的 4 个数据文件同步到分发目录（先备份）
     python build_package.py --build-only   # 只构建，不动分发目录
     python build_package.py --keep-work    # 保留构建中间目录，便于排障
@@ -387,6 +388,28 @@ def make_zip(target_dir, log_callback=log):
         shutil.rmtree(staging_root, ignore_errors=True)
 
 
+def find_previous_zip(directory, current_version, exclude=()):
+    """在分发目录同级找一个「不是当前版本」的完整 zip，作为增量包基准。
+
+    只看带 update_manifest.json 的 VisionFlow*.zip；按修改时间从新到旧。
+    """
+    directory = Path(directory)
+    excluded = {Path(item).resolve() for item in exclude}
+    candidates = sorted(directory.glob("VisionFlow*.zip"),
+                        key=lambda item: item.stat().st_mtime, reverse=True)
+    for candidate in candidates:
+        if candidate.resolve() in excluded:
+            continue
+        try:
+            manifest = update_manifest.read_manifest(candidate)
+        except Exception:
+            continue
+        version = str(manifest.get("version") or "")
+        if version and version != str(current_version):
+            return candidate, manifest
+    return None, None
+
+
 def preflight(target_dir):
     """返回 (ok, 消息列表)。任何一条不过就不该继续。"""
     problems = []
@@ -513,23 +536,38 @@ def main(argv=None):
         archive = make_zip(target, log_callback=log)
         log(f"  ✓ 已打包：{archive}（{archive.stat().st_size / 1024 / 1024:.1f} MB）")
 
-    if args.delta_from:
+    delta_from = args.delta_from
+    previous_manifest = None
+    if args.zip and not delta_from:
+        # 没显式指定时，自动找同目录里上一版完整 zip；找不到就只出完整包
+        previous_zip, previous_manifest = find_previous_zip(
+            target.parent, config.APP_VERSION, exclude=(archive,))
+        if previous_zip is not None:
+            delta_from = str(previous_zip)
+            log(f"  自动使用上一版完整包作为增量基准：{previous_zip.name}")
+        else:
+            log("  提示：没找到上一版完整 zip，本次不生成增量包。")
+            log("  下次请保留上一版打包 zip 在同一目录，或显式传 --delta-from <上一版.zip>。")
+
+    if delta_from:
         try:
-            previous = update_manifest.read_manifest(args.delta_from)
+            previous = previous_manifest or update_manifest.read_manifest(delta_from)
             current = update_manifest.read_manifest(target / update_manifest.MANIFEST_NAME)
             previous_version = str(previous.get("version") or "unknown")
             current_version = str(current.get("version") or config.APP_VERSION)
             delta_path = args.delta_zip or str(
                 target.parent / f"delta_from_v{previous_version}_to_v{current_version}.zip")
-            archive, changed, deleted, size = update_manifest.make_delta_zip(
+            delta_archive, changed, deleted, size = update_manifest.make_delta_zip(
                 target, current, previous, delta_path)
-            log(f"  ✓ 增量包：{archive}（{size / 1024 / 1024:.2f} MB；"
+            log(f"  ✓ 增量包：{delta_archive}（{size / 1024 / 1024:.2f} MB；"
                 f"变化 {len(changed)} 个文件，删除 {len(deleted)} 个）")
             if not changed and not deleted:
                 log("  提示：与上一版清单完全一致，增量包为空（只用于测试）")
         except Exception as exc:
             log(f"  ✗ 生成增量包失败：{exc}")
-            return EXIT_VERIFY
+            if args.delta_from:
+                return EXIT_VERIFY
+            log("  完整包已经生成；增量包跳过。")
     if work_root is None:
         log("  （--from-dist：本次没有构建中间物）")
     elif args.keep_work:

@@ -163,6 +163,9 @@ python build_package.py --zip --delta-from "上一版完整包.zip"
 - 完整包：`VisionFlow_Automator_打包版_时间.zip`（首次安装/兜底用）；
 - 增量包：`delta_from_v上一版_to_v当前版.zip`（只含变化文件 + manifest + 删除列表）。
 
+如果没写 `--delta-from`，`--zip` 会**自动在分发目录同级查找上一版完整 zip**（文件名 `VisionFlow*.zip` 且 manifest 版本不同）；
+找不到时只生成完整包，并在日志里提示。把上一版 zip 放到同一目录再打包即可。
+
 Release 上传两个 zip 后：
 
 - 新版客户端本地有匹配的 `update_manifest.json` 时，走**增量更新**（只下载变化文件，通常几 MB）；

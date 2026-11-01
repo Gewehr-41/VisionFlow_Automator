@@ -211,11 +211,20 @@ def _api_url(repo, suffix):
 
 
 _DELTA_FROM = re.compile(r"from[_-]?v?([0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
+_ANY_VERSION = re.compile(r"v?([0-9]+\.[0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
 
 
 def delta_base_version_from_name(name):
-    """从增量包文件名解析 base 版本，例如 delta_from_v0.5.2_to_v0.5.3.zip。"""
-    match = _DELTA_FROM.search(str(name or ""))
+    """从增量包文件名解析 base 版本。
+
+    优先 delta_from_v0.5.2_to_v0.5.3.zip；如果用户改成
+    delta_v0.5.2_to_v0.5.3.zip / delta_0.5.2_0.5.3.zip，则取第一个版本号。
+    """
+    text = str(name or "")
+    match = _DELTA_FROM.search(text)
+    if match:
+        return match.group(1)
+    match = _ANY_VERSION.search(text)
     return match.group(1) if match else ""
 
 
@@ -245,6 +254,10 @@ def pick_update_assets(assets, current_version=""):
         if current and base and base == current:
             delta = item
             break
+    # 只发布增量包时，即使文件名不是标准命名也要给出候选；
+    # 真正的 base/payload 校验在下载后 prepare_update_package 里做。
+    if delta is None and not full and delta_candidates:
+        delta = delta_candidates[0]
     return {
         "full": _asset_entry(full) if full else None,
         "delta": _asset_entry(delta) if delta else None,

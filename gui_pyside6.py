@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     # QDialog 在本模块内已无人直接使用，但 tests/ 用
     # `mock.patch.object(g.QDialog, "exec", ...)` 拦对话框，必须保留（见下面那条守卫测试）
     QDialog,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QGridLayout,
@@ -3484,6 +3485,15 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         path_label.setObjectName("statusInfo")
         path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(path_label)
+        manual_row = QHBoxLayout()
+        manual_label = QLabel("手动更新:")
+        manual_button = QPushButton("选择本地更新包…")
+        manual_button.setObjectName("secondaryButton")
+        manual_button.setToolTip("选择完整包或增量包 zip，校验后立即安装（仅打包版）")
+        manual_button.clicked.connect(lambda: self._choose_manual_update_package(dialog))
+        manual_row.addWidget(manual_label)
+        manual_row.addWidget(manual_button, 1)
+        layout.addLayout(manual_row)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         cancel_button = QPushButton("取消")
@@ -3495,10 +3505,54 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         layout.addLayout(buttons)
         dialog.proxy_edit = edit
         dialog.theme_combo = theme_combo
+        dialog.manual_update_button = manual_button
         return dialog
 
     def open_settings_dialog(self):
         self._create_settings_dialog().exec()
+
+    def _choose_manual_update_package(self, dialog=None):
+        """设置里手动选 zip；不依赖 GitHub 检查结果。"""
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "选择更新包", "", "更新包 (*.zip);;所有文件 (*.*)")
+        if not path:
+            return
+        if dialog is not None:
+            dialog.accept()
+        self._start_manual_update(path)
+
+    def _start_manual_update(self, zip_path):
+        """校验手动选择的更新包并提示重启安装。"""
+        if self.worker_thread and self.worker_thread.isRunning():
+            QMessageBox.warning(self, "正在执行", "请先停止当前脚本，再安装更新。")
+            return
+        if not getattr(sys, "frozen", False):
+            QMessageBox.information(
+                self, "仅打包版支持",
+                "源码运行模式不能自动替换程序文件。\n请用打包版选择更新包。")
+            return
+        try:
+            stage_root = tempfile.mkdtemp(prefix="vf_update_stage_")
+            package = prepare_update_package(zip_path, stage_root, paths.app_root())
+        except RuntimeError as exc:
+            self.append_log(f"手动更新包校验失败：{exc}")
+            QMessageBox.warning(self, "更新包无效", str(exc))
+            return
+        manifest = package.get("manifest") or {}
+        version = str(manifest.get("version") or "未知版本")
+        is_delta = package.get("kind") == "delta"
+        mode_text = "增量包" if is_delta else "完整包"
+        answer = QMessageBox.question(
+            self, "安装本地更新",
+            f"已校验 {mode_text}：{version}\n\n"
+            "现在重启并安装吗？程序会退出，替换完成后自动重新打开；用户步骤/预设等数据会保留。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            self.append_log(f"已取消安装本地更新包：{zip_path}")
+            return
+        self.append_log(f"开始安装本地更新包：{zip_path}（{mode_text} {version}）")
+        self._install_update(package["root"], zip_path, package)
 
     def _save_settings(self, edit, theme_combo, dialog=None):
         """保存代理 + 界面风格；风格立即生效。"""

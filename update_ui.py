@@ -104,17 +104,19 @@ def choose_update_asset(result, install_dir):
     """
     local = update_manifest.load_local_manifest(install_dir)
     delta_url = getattr(result, "delta_url", "")
+    full_url = getattr(result, "full_url", "")
     if delta_url and local:
         local_version = str(local.get("version") or "")
         base_version = str(getattr(result, "delta_base_version", "") or "")
-        if base_version and local_version == base_version:
+        # base 能从文件名解析时严格比对；只有 delta 发布、文件名不规范时先允许下载，
+        # 下载后 prepare_update_package 会用 manifest 里的 base_version 再校验一次。
+        if (base_version and local_version == base_version) or (not base_version and not full_url):
             return {
                 "url": delta_url,
                 "name": getattr(result, "delta_name", "") or "update_delta.zip",
                 "size": int(getattr(result, "delta_size", 0) or 0),
                 "kind": update_manifest.KIND_DELTA,
             }
-    full_url = getattr(result, "full_url", "")
     if not full_url:
         fallback = getattr(result, "asset_url", "")
         # asset_url 可能是 delta（check_for_update 的默认选择）；不能把 delta 当完整包下载

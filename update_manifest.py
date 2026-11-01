@@ -112,6 +112,8 @@ def read_manifest(source):
     source = Path(source)
     if source.is_dir():
         source = source / MANIFEST_NAME
+    if not source.is_file():
+        raise ManifestError(f"找不到更新清单：{source.name}")
     if source.suffix.lower() == ".zip":
         with zipfile.ZipFile(source) as archive:
             members = [name for name in archive.namelist()

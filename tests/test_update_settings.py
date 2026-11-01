@@ -11,6 +11,7 @@ import json
 import os
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -120,6 +121,26 @@ class SettingsUiTests(StoreTestBase):
         self.assertTrue(self.window.status_bar_widget.isAncestorOf(self.window.settings_button))
         self.assertLess(self.window.settings_button.x(), self.window.help_button.x(),
                         "「设置」应在「使用说明」左边")
+
+    def test_settings_has_manual_update_button(self):
+        dialog = self.window._create_settings_dialog()
+        try:
+            self.assertIsNotNone(dialog.manual_update_button)
+            self.assertIn("更新包", dialog.manual_update_button.text())
+        finally:
+            dialog.deleteLater()
+
+    def test_manual_update_package_starts_install(self):
+        zip_path = os.path.join(self._tmp.name, "full.zip")
+        with zipfile.ZipFile(zip_path, "w") as package:
+            package.writestr("VisionFlow_Automator.exe", "exe")
+            package.writestr("_internal/lib.dll", "dll")
+        with mock.patch.object(g.sys, "frozen", True, create=True), \
+                mock.patch.object(self.window, "_install_update") as install, \
+                mock.patch.object(g.QMessageBox, "question",
+                                  return_value=g.QMessageBox.StandardButton.Yes):
+            self.window._start_manual_update(zip_path)
+        install.assert_called_once()
 
     def test_theme_combo_saves_and_applies_immediately(self):
         dialog = self.window._create_settings_dialog()

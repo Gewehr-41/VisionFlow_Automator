@@ -156,6 +156,18 @@ class AssetSelectionTests(unittest.TestCase):
         legacy = update_check.pick_update_asset(assets)
         self.assertEqual(legacy["url"], "u-full")
 
+    def test_release_with_only_delta_still_has_asset(self):
+        assets = [
+            {"name": "delta_v0.5.4_to_v0.5.5.zip", "browser_download_url": "u-delta"},
+        ]
+        selected = update_check.pick_update_assets(assets, current_version="0.5.4")
+        self.assertIsNone(selected["full"])
+        self.assertEqual(selected["delta"]["url"], "u-delta")
+
+    def test_custom_delta_name_without_from_parses_first_version(self):
+        self.assertEqual(
+            update_check.delta_base_version_from_name("delta_0.5.4_0.5.5.zip"), "0.5.4")
+
     def test_no_delta_when_base_does_not_match(self):
         assets = [
             {"name": "VisionFlow_Automator_full.zip", "browser_download_url": "u-full"},
@@ -185,6 +197,26 @@ class ChooseAssetTests(unittest.TestCase):
                 full_size = 100
 
             self.assertEqual(update_ui.choose_update_asset(Result(), tmp)["kind"], "delta")
+
+    def test_delta_with_unknown_base_and_no_full_is_offered(self):
+        import update_ui
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, update_manifest.MANIFEST_NAME).write_text(
+                '{"format":1,"kind":"full","version":"0.5.4","base_version":"","deleted":[],"files":[]}',
+                encoding="utf-8")
+
+            class Result:
+                asset_url = "u-delta"
+                full_url = ""
+                delta_url = "u-delta"
+                delta_name = "delta_v0.5.4_to_v0.5.5.zip"
+                delta_size = 8
+                delta_base_version = ""
+                full_name = ""
+                full_size = 0
+
+            asset = update_ui.choose_update_asset(Result(), tmp)
+            self.assertEqual(asset["kind"], "delta")
 
     def test_no_local_manifest_falls_back_to_full(self):
         import update_ui

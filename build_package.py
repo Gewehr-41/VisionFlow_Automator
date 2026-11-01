@@ -21,7 +21,9 @@
 用法
 ----
     python build_package.py                # 构建 + 部署（保留分发目录里的数据文件）
-    python build_package.py --zip          # 再打一个 zip；同目录有上一版 zip 时会自动生成增量包
+    python build_package.py --zip          # 只打增量包；同目录自动找上一版完整包/增量包
+    python build_package.py --full-zip     # 只打完整包（首次发布/兜底）
+    python build_package.py --zip --full-zip  # 完整包 + 增量包
     python build_package.py --zip --delta-from <上一版.zip>  # 显式指定增量基准
     python build_package.py --sync-data    # 把工程里的 4 个数据文件同步到分发目录（先备份）
     python build_package.py --build-only   # 只构建，不动分发目录
@@ -389,14 +391,16 @@ def make_zip(target_dir, log_callback=log):
 
 
 def find_previous_zip(directory, current_version, exclude=()):
-    """在分发目录同级找一个「不是当前版本」的完整 zip，作为增量包基准。
+    """在分发目录同级找一个「不是当前版本」的更新包，作为增量基准。
 
-    只看带 update_manifest.json 的 VisionFlow*.zip；按修改时间从新到旧。
+    接受完整包 VisionFlow*.zip 和历史增量包 delta_from_*.zip；
+    读取其中的 update_manifest.json，按修改时间从新到旧。
     """
     directory = Path(directory)
     excluded = {Path(item).resolve() for item in exclude}
-    candidates = sorted(directory.glob("VisionFlow*.zip"),
-                        key=lambda item: item.stat().st_mtime, reverse=True)
+    candidates = sorted(
+        list(directory.glob("VisionFlow*.zip")) + list(directory.glob("delta_from_*.zip")),
+        key=lambda item: item.stat().st_mtime, reverse=True)
     for candidate in candidates:
         if candidate.resolve() in excluded:
             continue
@@ -432,7 +436,10 @@ def preflight(target_dir):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="一键打包：构建 → 部署 → 校验")
-    parser.add_argument("--zip", action="store_true", help="部署后打一个 zip，便于分发")
+    parser.add_argument("--zip", action="store_true",
+                        help="部署后打增量包（自动在分发目录同级找上一版）")
+    parser.add_argument("--full-zip", action="store_true",
+                        help="部署后打完整 zip（首次发布/兜底用，默认不再自动生成）")
     parser.add_argument("--sync-data", action="store_true",
                         help="把工程里的 4 个数据文件同步到分发目录（会先备份原有那份）")
     parser.add_argument("--build-only", action="store_true", help="只构建，不动分发目录")
@@ -441,7 +448,7 @@ def main(argv=None):
     parser.add_argument("--from-dist", default=None,
                         help="跳过构建，直接部署这个已有的产物目录（只更新分发目录时用）")
     parser.add_argument("--delta-from", default=None,
-                        help="从上一版完整 zip / manifest 生成文件级增量包（配合 --zip 使用）")
+                        help="显式指定上一版 zip / manifest 作为增量基准")
     parser.add_argument("--delta-zip", default=None,
                         help="增量包输出路径（默认：分发目录同级的 delta_from_vA_to_vB.zip）")
     args = parser.parse_args(argv)
@@ -530,24 +537,28 @@ def main(argv=None):
     log(f"  ✓ 纯净包：0 张开发模板 PNG + {svg} 张界面 SVG；SVG 插件 / 软件 OpenGL / tkinter 均在位")
 
     rule("5/5 收尾")
-    if args.zip:
+    full_archive = None
+    if args.full_zip:
         if user_data_entries(target):
             log(f"  分发目录里有 {len(user_data_entries(target))} 项用户数据（本地保留），zip 时会剔除")
-        archive = make_zip(target, log_callback=log)
-        log(f"  ✓ 已打包：{archive}（{archive.stat().st_size / 1024 / 1024:.1f} MB）")
+        full_archive = make_zip(target, log_callback=log)
+        log(f"  ✓ 完整包：{full_archive}（{full_archive.stat().st_size / 1024 / 1024:.1f} MB）")
+    else:
+        log("  （未生成完整包；需要时手动加 --full-zip）")
 
     delta_from = args.delta_from
     previous_manifest = None
     if args.zip and not delta_from:
-        # 没显式指定时，自动找同目录里上一版完整 zip；找不到就只出完整包
+        # 自动找上一版完整包/历史增量包作为基准；找不到就只保留文件夹
+        exclude = (full_archive,) if full_archive is not None else ()
         previous_zip, previous_manifest = find_previous_zip(
-            target.parent, config.APP_VERSION, exclude=(archive,))
+            target.parent, config.APP_VERSION, exclude=exclude)
         if previous_zip is not None:
             delta_from = str(previous_zip)
-            log(f"  自动使用上一版完整包作为增量基准：{previous_zip.name}")
+            log(f"  自动使用上一版作为增量基准：{previous_zip.name}")
         else:
-            log("  提示：没找到上一版完整 zip，本次不生成增量包。")
-            log("  下次请保留上一版打包 zip 在同一目录，或显式传 --delta-from <上一版.zip>。")
+            log("  提示：没找到上一版完整包/增量包，本次不生成增量包。")
+            log("  保留当前文件夹；首次发布可手动加 --full-zip，或显式传 --delta-from <上一版.zip>。")
 
     if delta_from:
         try:
@@ -567,7 +578,7 @@ def main(argv=None):
             log(f"  ✗ 生成增量包失败：{exc}")
             if args.delta_from:
                 return EXIT_VERIFY
-            log("  完整包已经生成；增量包跳过。")
+            log("  程序文件夹已保留；增量包跳过。")
     if work_root is None:
         log("  （--from-dist：本次没有构建中间物）")
     elif args.keep_work:

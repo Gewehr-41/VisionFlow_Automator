@@ -142,29 +142,32 @@ python -c "from PIL import Image; Image.open('my_icon.png').save('app.ico', size
 - 任何一项不过就以非 0 退出码结束并列出问题（`2`=预检 `3`=构建 `4`=校验）。
 
 ```powershell
-python build_package.py                             # 构建 + 部署
-python build_package.py --zip                       # 打一个纯净 zip 发给别人（不含预设/片段/抓图/设置）
-python build_package.py --zip --delta-from <上一版完整zip>  # 同时生成文件级增量包
-python build_package.py --sync-data                 # 【仅本机调试】把工程数据同步到分发目录（先备份；同步进去的数据也不会进 zip）
+python build_package.py                             # 构建 + 部署（只生成程序文件夹）
+python build_package.py --zip                       # 生成增量包（自动找同目录上一版；不再自动生成完整 zip）
+python build_package.py --full-zip                  # 显式打完整 zip（首次发布/兜底）
+python build_package.py --zip --full-zip            # 完整 zip + 增量包
+python build_package.py --zip --delta-from <上一版zip>  # 显式指定增量基准
+python build_package.py --sync-data                 # 【仅本机调试】把工程数据同步到分发目录（先备份）
 python build_package.py --build-only                # 只构建，不动分发目录
 python build_package.py --from-dist <已有产物目录>   # 跳过构建，只更新分发目录
 ```
 
 ### 2.1 增量更新（文件级，减少下载量）
 
-打包产物会带 `update_manifest.json`（每个程序文件的 SHA256）。生成增量包：
+打包产物会带 `update_manifest.json`（每个程序文件的 SHA256）。现在启动 `打包.bat` 只生成：
+
+- **程序文件夹**（部署后的 `VisionFlow_Automator_打包版`）；
+- **增量包** `delta_from_v上一版_to_v当前版.zip`（只含变化文件 + manifest + 删除列表）。
+
+不再自动生成完整 zip；首次发布/兜底需要完整包时手动执行：
 
 ```powershell
-python build_package.py --zip --delta-from "上一版完整包.zip"
+python build_package.py --full-zip
 ```
 
-会得到：
-
-- 完整包：`VisionFlow_Automator_打包版_时间.zip`（首次安装/兜底用）；
-- 增量包：`delta_from_v上一版_to_v当前版.zip`（只含变化文件 + manifest + 删除列表）。
-
-如果没写 `--delta-from`，`--zip` 会**自动在分发目录同级查找上一版完整 zip**（文件名 `VisionFlow*.zip` 且 manifest 版本不同）；
-找不到时只生成完整包，并在日志里提示。把上一版 zip 放到同一目录再打包即可。
+默认 `--zip` 会**自动在分发目录同级查找上一版完整包或历史增量包**（读取其中的 manifest）。
+找不到时只保留程序文件夹，并在日志里提示：可手动 `--full-zip`，或用 `--delta-from <上一版.zip>` 指定基准。
+上一版完整包/增量包放在同一目录即可。
 
 Release 上传两个 zip 后：
 

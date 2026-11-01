@@ -39,6 +39,15 @@ class FindPreviousZipTests(unittest.TestCase):
         self.assertEqual(manifest["version"], "0.5.3")
         self.assertNotEqual(found, old)
 
+    def test_picks_previous_delta_zip_as_next_base(self):
+        # 以后不自动生成完整包时，上一版 delta zip 里的 manifest 也能作为下一版基准
+        delta = self._make_zip("delta_from_v0.5.4_to_v0.5.5.zip", "0.5.5", 4000)
+        current = self._make_zip("VisionFlow_Automator_current.zip", "0.5.6", 5000)
+        found, manifest = bp.find_previous_zip(
+            self.root, "0.5.6", exclude=(current,))
+        self.assertEqual(found, delta)
+        self.assertEqual(manifest["version"], "0.5.5")
+
     def test_returns_none_without_previous_manifest(self):
         current = self._make_zip("VisionFlow_Automator_current.zip", "0.5.4", 3000)
         found, manifest = bp.find_previous_zip(self.root, "0.5.4", exclude=(current,))

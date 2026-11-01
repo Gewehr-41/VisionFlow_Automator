@@ -1,7 +1,7 @@
 @echo off
 rem ---------------------------------------------------------------
 rem  One-click packaging entry. Double-click this file.
-rem  Builds the app, deploys it, and produces a CLEAN zip for users:
+rem  Builds the app, deploys it, and produces a CLEAN delta zip (full zip only with --full-zip):
 rem  saved presets / steps / snippets / settings / captured images
 rem  are NOT included in the zip.
 rem  Use --sync-data only for local debugging (it copies your data).

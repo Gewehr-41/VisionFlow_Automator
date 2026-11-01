@@ -331,3 +331,13 @@ class PurityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackagingModeGuardTests(unittest.TestCase):
+    def test_default_zip_mode_is_delta_not_full(self):
+        source = open("build_package.py", encoding="utf-8").read()
+        self.assertIn("--full-zip", source)
+        self.assertIn("if args.full_zip:", source)
+        self.assertIn("full_archive = make_zip", source)
+        self.assertIn("自动使用上一版作为增量基准", source)
+

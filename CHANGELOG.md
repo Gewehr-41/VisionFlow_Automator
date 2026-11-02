@@ -15,6 +15,8 @@
 - **关于**：补充作者信息（B站：Gewehr-41）。
 
 ### 修复
+- **修复普通步骤超时设置不生效**：执行循环改用 `get_task_timeout`，兼容 `wait_timeout`；数值字段（timeout / retry_interval / after_wait / duration 等）统一做 None/字符串兜底，不再因旧数据的 `retry_interval: null` 立即抛 TypeError。
+- **修复拖拽步骤「完成后等待」不生效**：拖拽结束后现在会按 after_wait 等待。
 - **修复只发布增量包时没有一键更新**：Release 只有 delta zip 时也会提供自动更新入口；文件名不是标准 `from_v...` 时自动取第一个版本号作为 base 候选。
 - **设置新增「手动更新」**：可选择本地完整包/增量包 zip，校验后重启安装，不依赖检查更新。
 - **打包默认不再生成完整 zip**：启动 `打包.bat` 只保留程序文件夹并生成增量包；首次发布/兜底需完整包时手动加 `--full-zip`。自动基准也支持历史 `delta_from_*.zip`，避免不保留完整包后下一版找不到基准。

@@ -1761,7 +1761,12 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
 
     def _editor_timeout_text(self, task):
         """主窗口：「超时(秒)」初值会回退到旧的 wait_timeout 字段（历史差异）。"""
-        return str(task.get("timeout", task.get("wait_timeout", 5)))
+        value = task.get("timeout")
+        if value in (None, ""):
+            value = task.get("wait_timeout")
+        if value in (None, ""):
+            value = 5
+        return str(value)
 
     # 「可选步骤（跳过）」的回写：以前主窗口这里有一个空实现，导致勾选框点了等于没勾
     # （§8.2 #7）。2026-09-28 按所有者要求对齐蓝图窗口，直接沿用 mixin 的实现。

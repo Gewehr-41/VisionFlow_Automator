@@ -1848,12 +1848,9 @@ class CaptureOverlayMixin:
     # 标签文字、显隐与收尾（保存、刷新、历史），公共字段全部走这两个方法。
 
     def _editor_timeout_text(self, task):
-        """「超时(秒)」输入框的初值。
-
-        历史差异：主窗口会回退到旧的 `wait_timeout` 字段，蓝图窗口不会。
-        保持现状以免改动行为（见 §8.2 的对称性缺口清单）。
-        """
-        return str(task.get("timeout", 5))
+        """「超时(秒)」输入框的初值；None/空值回退到 5 秒。"""
+        value = task.get("timeout", 5)
+        return str(5 if value in (None, "") else value)
 
     def _editor_float_fallback(self, key, task, default):
         """输入框内容无法解析时的回退值。
@@ -1901,13 +1898,19 @@ class CaptureOverlayMixin:
         self.click_until_template_edit.setText(str(click_until_templates))
         self.click_until_interval_edit.setText(str(task.get("click_interval", 0.5)))
         self.click_until_stop_delay_edit.setText(str(task.get("stop_delay", 0.0)))
-        self.click_until_timeout_edit.setText(str(task.get("timeout", 30)))
+        click_until_timeout = task.get("timeout", 30)
+        if click_until_timeout in (None, ""):
+            click_until_timeout = 30
+        self.click_until_timeout_edit.setText(str(click_until_timeout))
         self.click_until_continue_checkbox.setChecked(bool(task.get("continue_after_timeout", False)))
         self.click_until_stop_on_change_checkbox.setChecked(bool(task.get("stop_on_change", False)))
         self.threshold_edit.setText(str(task.get("threshold", config.THRESHOLD)))
         self.timeout_edit.setText(self._editor_timeout_text(task))
         self.retry_count_edit.setText(str(int(task.get("retry_count", 0) or 0)))
-        self.retry_interval_edit.setText(str(task.get("retry_interval", config.DEFAULT_RETRY_INTERVAL)))
+        retry_interval = task.get("retry_interval")
+        if retry_interval in (None, ""):
+            retry_interval = config.DEFAULT_RETRY_INTERVAL
+        self.retry_interval_edit.setText(str(retry_interval))
         # OCR 识别方式（F12）
         self.ocr_checkbox.setChecked(bool(task.get("ocr_enabled", False)))
         self.ocr_text_edit.setText(str(task.get("ocr_text") or ""))
@@ -1915,7 +1918,10 @@ class CaptureOverlayMixin:
         self.ocr_match_combo.setCurrentIndex(max(0, ocr_mode_index))
         self.ocr_case_checkbox.setChecked(bool(task.get("ocr_case_sensitive", False)))
         self.ocr_confidence_edit.setText(str(task.get("ocr_min_confidence", config.OCR_MIN_CONFIDENCE)))
-        self.after_wait_edit.setText(str(task.get("after_wait", 0.25)))
+        after_wait = task.get("after_wait")
+        if after_wait in (None, ""):
+            after_wait = 0.25
+        self.after_wait_edit.setText(str(after_wait))
         self.click_checkbox.setChecked(bool(task.get("click", True)))
         self.match_required_checkbox.setChecked(bool(task.get("click_requires_match", True)))
         self.optional_checkbox.setChecked(bool(task.get("optional", not bool(task.get("required", True)))))

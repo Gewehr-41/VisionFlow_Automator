@@ -26,6 +26,37 @@ _active_pause_flag = None
 _single_step_active = False
 
 
+def _safe_float(value, fallback):
+    """把任务里的数值字段安全转成 float；None/空串/坏值走默认值。"""
+    if value is None or value == "":
+        value = fallback
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(fallback)
+
+
+def _safe_int(value, fallback):
+    if value is None or value == "":
+        value = fallback
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return int(fallback)
+
+
+def _task_float(task, key, fallback):
+    return _safe_float(task.get(key) if isinstance(task, dict) else None, fallback)
+
+
+def _task_int(task, key, fallback):
+    return _safe_int(task.get(key) if isinstance(task, dict) else None, fallback)
+
+
+def _step_float(step, key, fallback):
+    return _safe_float(step.get(key) if isinstance(step, dict) else None, fallback)
+
+
 def get_task_threshold(task=None):
     """读取步骤匹配阈值；未设置时使用 config.py 中的全局默认值。"""
     value = task.get("threshold") if isinstance(task, dict) else None
@@ -37,7 +68,7 @@ def get_task_threshold(task=None):
 
 def interruptible_sleep(duration, stop_flag=None):
     """等待指定时长，并在收到停止信号时立即返回是否已停止。"""
-    duration = max(0.0, float(duration))
+    duration = max(0.0, _safe_float(duration, 0.0))
     if stop_flag is None:
         time.sleep(duration)
         return False
@@ -87,13 +118,10 @@ def normalize_template_names(value):
 
 def get_task_timeout(task, fallback=DEFAULT_TIMEOUT):
     """读取步骤超时，兼容旧配置中的 wait_timeout。"""
-    value = task.get("timeout")
-    if value is None:
-        value = task.get("wait_timeout", fallback)
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return float(fallback)
+    value = task.get("timeout") if isinstance(task, dict) else None
+    if value in (None, ""):
+        value = task.get("wait_timeout", fallback) if isinstance(task, dict) else fallback
+    return _safe_float(value, fallback)
 
 
 def find_first_match(results, template_names):
@@ -333,10 +361,10 @@ def execute_stage_farm_task(task, stop_flag=None, log_callback=None):
     if not stage_templates:
         raise ValueError("stage_farm 任务必须至少配置一个未完成关卡模板。")
     next_templates = normalize_template_names(task.get("next_templates") or task.get("next_template"))
-    direction = task.get("direction", 1)
-    drag_distance = task.get("drag_distance", 220)
-    drag_wait = task.get("drag_wait", 0.8)
-    max_rounds = task.get("max_rounds", 12)
+    direction = _task_int(task, "direction", 1) or 1
+    drag_distance = _task_float(task, "drag_distance", 220)
+    drag_wait = max(0.0, _task_float(task, "drag_wait", 0.8))
+    max_rounds = max(0, _task_int(task, "max_rounds", 12))
     round_count = 0
     current_window = get_window_rect() or {"left": 0, "top": 0, "width": 1920, "height": 1080}
     template_label = ", ".join(stage_templates)
@@ -614,8 +642,8 @@ def click_template_name(template_name, offset=(0, 0), timeout=DEFAULT_TIMEOUT, f
 def execute_keyboard_move_task(task, stop_flag=None, log_callback=None):
     """执行每日 3D 休息室的键盘移动步骤。"""
     move_steps = task.get("move_steps", [])
-    delay_before = max(0.0, float(task.get("delay_before", 0.0)))
-    after_wait = max(0.0, float(task.get("after_wait", 0.0)))
+    delay_before = max(0.0, _task_float(task, "delay_before", 0.0))
+    after_wait = max(0.0, _task_float(task, "after_wait", 0.0))
     log(f"\n>>> 3D移动任务: {task.get('description', '移动操作')}", log_callback)
 
     if not move_steps:
@@ -632,7 +660,7 @@ def execute_keyboard_move_task(task, stop_flag=None, log_callback=None):
             log("用户中止脚本执行。", log_callback)
             return False
         key = str(step.get("key", "W")).upper()
-        duration = float(step.get("duration", 1.0))
+        duration = _step_float(step, "duration", 1.0)
         log(f"  按键: {key} 持续 {duration} 秒", log_callback)
         key_down(key)
         if interruptible_sleep(duration, stop_flag):
@@ -651,14 +679,14 @@ def execute_keyboard_move_task(task, stop_flag=None, log_callback=None):
 def execute_key_press_task(task, stop_flag=None, log_callback=None):
     """执行按键步骤：支持一次执行多次按下，并设置每次之间的间隔。"""
     key = str(task.get("key") or task.get("template") or "E").upper()
-    hold_time = float(task.get("hold_time", 0.1))
-    delay_before = max(0.0, float(task.get("delay_before", 0.0)))
+    hold_time = _task_float(task, "hold_time", 0.1)
+    delay_before = max(0.0, _task_float(task, "delay_before", 0.0))
     try:
-        press_count = max(1, min(1000, int(task.get("press_count", 1) or 1)))
+        press_count = max(1, min(1000, _task_int(task, "press_count", 1)))
     except (TypeError, ValueError):
         press_count = 1
     try:
-        press_interval = max(0.0, float(task.get("press_interval", 0.0) or 0.0))
+        press_interval = max(0.0, _task_float(task, "press_interval", 0.0))
     except (TypeError, ValueError):
         press_interval = 0.0
     log(f"\n>>> 按键任务: {task.get('description', f'按键 {key}')}"
@@ -688,7 +716,7 @@ def execute_key_press_task(task, stop_flag=None, log_callback=None):
         if index < press_count - 1 and press_interval > 0:
             if interruptible_sleep(press_interval, stop_flag):
                 return False
-    after_wait = max(0.0, float(task.get("after_wait", 0.2)))
+    after_wait = max(0.0, _task_float(task, "after_wait", 0.2))
     if after_wait > 0:
         log(f"  按键完成后等待 {after_wait} 秒。", log_callback)
         if interruptible_sleep(after_wait, stop_flag):
@@ -699,11 +727,11 @@ def execute_key_press_task(task, stop_flag=None, log_callback=None):
 
 def execute_drag_task(task, stop_flag=None, log_callback=None):
     """执行拖拽步骤：从起点拖到终点。"""
-    start_x = float(task.get("start_x", 0))
-    start_y = float(task.get("start_y", 0))
-    end_x = float(task.get("end_x", 100))
-    end_y = float(task.get("end_y", 100))
-    duration = float(task.get("duration", 0.25))
+    start_x = _task_float(task, "start_x", 0)
+    start_y = _task_float(task, "start_y", 0)
+    end_x = _task_float(task, "end_x", 100)
+    end_y = _task_float(task, "end_y", 100)
+    duration = _task_float(task, "duration", 0.25)
     log(f"\n>>> 拖曳任务: {task.get('description', '拖拽操作')}", log_callback)
 
     if stop_flag is not None and stop_flag.is_set():
@@ -713,6 +741,11 @@ def execute_drag_task(task, stop_flag=None, log_callback=None):
     if not drag_position(start_x, start_y, end_x, end_y, duration=duration, stop_flag=stop_flag):
         return False
     wait_for_step_result(task, template_name=task.get("template"), next_template_names=task.get("next_template"), log_callback=log_callback, stop_flag=stop_flag)
+    after_wait = max(0.0, _task_float(task, "after_wait", 0.0))
+    if after_wait > 0:
+        log(f"  拖曳完成后等待 {after_wait} 秒。", log_callback)
+        if interruptible_sleep(after_wait, stop_flag):
+            return False
     return True
 
 
@@ -767,9 +800,9 @@ def execute_click_until_gone_task(task, stop_flag=None, log_callback=None):
     if not template_names and not stop_on_change:
         raise ValueError("持续点击步骤必须配置绑定图片。")
 
-    click_interval = max(0.01, float(task.get("click_interval", 0.5)))
-    stop_delay = max(0.0, float(task.get("stop_delay", 0.0)))
-    timeout = float(task.get("timeout", DEFAULT_TIMEOUT))
+    click_interval = max(0.01, _task_float(task, "click_interval", 0.5))
+    stop_delay = max(0.0, _task_float(task, "stop_delay", 0.0))
+    timeout = get_task_timeout(task, DEFAULT_TIMEOUT)
     baseline_screen = capture_screen() if stop_on_change else None
     start_time = time.time()
     next_click_time = None
@@ -861,7 +894,7 @@ def execute_detour_task(task, stop_flag=None, log_callback=None):
 
 def execute_delay_task(task, stop_flag=None, log_callback=None):
     """执行蓝图中的独立延迟节点。"""
-    duration = max(0.0, float(task.get("duration", task.get("after_wait", 1.0))))
+    duration = max(0.0, _task_float(task, "duration", _task_float(task, "after_wait", 1.0)))
     log(f"\n>>> 延迟节点: {duration:g} 秒", log_callback)
     return not interruptible_sleep(duration, stop_flag)
 
@@ -908,7 +941,7 @@ def execute_event_task(task, stop_flag=None, log_callback=None):
     template_name = str(task.get("event_template") or task.get("template") or "").strip()
     if not template_name:
         raise ValueError("事件节点必须配置 event_template。")
-    timeout = max(0.0, float(task.get("event_timeout", 30.0)))
+    timeout = max(0.0, _task_float(task, "event_timeout", 30.0))
     log(f"\n>>> 事件节点: 等待 '{template_name}' 出现", log_callback)
     center, confidence = wait_until_template_appears(
         template_name,
@@ -982,7 +1015,7 @@ def _recognize_text_step(task, screen_img):
     pattern = str(task.get("ocr_text") or "").strip()
     mode = str(task.get("ocr_match") or "contains")
     case_sensitive = bool(task.get("ocr_case_sensitive", False))
-    min_confidence = float(task.get("ocr_min_confidence", 0.0) or 0.0)
+    min_confidence = max(0.0, _task_float(task, "ocr_min_confidence", 0.0))
     fuzzy = bool(task.get("ocr_fuzzy", getattr(config, "OCR_FUZZY", True)))
     fuzzy_ratio = float(getattr(config, "OCR_FUZZY_RATIO", 0.86))
     rects = resolve_search_rects(task) or [None]
@@ -1042,16 +1075,16 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
         if not template_names:
             raise ValueError("步骤至少需要配置一张绑定图片。")
         tpl_name = template_names[0]
-    timeout = task.get("timeout", DEFAULT_TIMEOUT)
+    timeout = get_task_timeout(task)
     click_requires_match = bool(task.get("click_requires_match", True))
     optional = bool(task.get("optional", not bool(task.get("required", True))))
     description = task.get("description", tpl_name)
-    poll_interval = float(task.get("poll_interval", DEFAULT_POLL_INTERVAL))
+    poll_interval = max(0.0, _task_float(task, "poll_interval", DEFAULT_POLL_INTERVAL))
     # 步骤级重试：「连续未识别到」的次数用完后才判定失败（走迂回 / 超时 / 可选跳过）。
     # 默认 0 次 = 不启用，老数据完全走原逻辑；重试只插入等待与再抓一次，
     # **不重置 start_time**，所以总时长仍受 timeout 约束。
-    retry_limit = max(0, int(task.get("retry_count", 0) or 0))
-    retry_interval = max(0.0, float(task.get("retry_interval", DEFAULT_RETRY_INTERVAL)))
+    retry_limit = max(0, _task_int(task, "retry_count", 0))
+    retry_interval = max(0.0, _task_float(task, "retry_interval", DEFAULT_RETRY_INTERVAL))
     retries_used = 0
     # 全局兜底处理（F7）：识别失败时先尝试一组"通用恢复步骤"（关弹窗 / 点继续 …），
     # 每个步骤执行期间**最多触发一次**，避免"兜底成功→重新识别仍失败→再兜底"的死循环。
@@ -1068,14 +1101,14 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
         click_global_position(click_x, click_y, offset)
         log(f"  直接点击记录坐标: ({click_x + offset[0]}, {click_y + offset[1]})", log_callback)
         wait_for_step_result(task, template_name=tpl_name, next_template_names=task.get("next_template"), log_callback=log_callback, stop_flag=stop_flag)
-        after_wait = max(0.0, float(task.get("after_wait", 0.0)))
+        after_wait = max(0.0, _task_float(task, "after_wait", 0.0))
         if after_wait > 0:
             if interruptible_sleep(after_wait, stop_flag):
                 return False
         return True
 
-    confirm_required = max(1, int(task.get("confirm_frames",
-                                           getattr(config, "RECOGNITION_CONFIRM_FRAMES", 1))))
+    confirm_required = max(1, _task_int(
+        task, "confirm_frames", getattr(config, "RECOGNITION_CONFIRM_FRAMES", 1)))
     confirm_streak = 0
     confirm_name = None
     confirm_center = None
@@ -1187,7 +1220,7 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
                     return {"next_step": int(timeout_target), "execution_state": "timeout"}
                 result = {"execution_state": "timeout"}
 
-            after_wait = max(0.0, float(task.get("after_wait", 0.0)))
+            after_wait = max(0.0, _task_float(task, "after_wait", 0.0))
             if after_wait > 0:
                 log(f"  步骤完成后等待 {after_wait} 秒。", log_callback)
                 if interruptible_sleep(after_wait, stop_flag):
@@ -1207,7 +1240,7 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
             click_global_position(click_x, click_y, offset)
             log(f"  未开启识别点击，直接点击记录坐标: ({click_x + offset[0]}, {click_y + offset[1]})", log_callback)
             wait_for_step_result(task, template_name=tpl_name, next_template_names=task.get("next_template"), log_callback=log_callback, stop_flag=stop_flag)
-            after_wait = max(0.0, float(task.get("after_wait", 0.0)))
+            after_wait = max(0.0, _task_float(task, "after_wait", 0.0))
             if after_wait > 0:
                 if interruptible_sleep(after_wait, stop_flag):
                     return False
@@ -1308,7 +1341,7 @@ def run_task_queue(tasks, loop=False, stop_flag=None, log_callback=None, executi
                 executor = execute_task
             graph = NodeGraph(tasks, executor=executor)
             step_number_to_index = {
-                int(task.get("_outer_step_number", task_index + 1)): task_index
+                _task_int(task, "_outer_step_number", task_index + 1): task_index
                 for task_index, task in enumerate(tasks)
             }
             task_id_to_index = graph.id_to_index
@@ -1353,7 +1386,7 @@ def run_task_queue(tasks, loop=False, stop_flag=None, log_callback=None, executi
                     if task.get("type") == "loop":
                         loop_key = str(task.get("id", index))
                         current_count = loop_counts.get(loop_key, 0)
-                        max_count = max(0, int(task.get("loop_count", 1)))
+                        max_count = max(0, _task_int(task, "loop_count", 1))
                         if current_count < max_count:
                             loop_counts[loop_key] = current_count + 1
                             loop_target = task.get("loop_target")
@@ -1374,10 +1407,10 @@ def run_task_queue(tasks, loop=False, stop_flag=None, log_callback=None, executi
                     if isinstance(result, dict) and ("outer_jump_to" in result or "next_step" in result or "next_node_id" in result):
                         if "next_node_id" in result:
                             target_index = task_id_to_index.get(str(result["next_node_id"]))
-                            jump_target = int(tasks[target_index].get("_outer_step_number", target_index + 1)) if target_index is not None else None
+                            jump_target = _task_int(tasks[target_index], "_outer_step_number", target_index + 1) if target_index is not None else None
                         else:
                             jump_target = int(result.get("outer_jump_to", result.get("next_step")))
-                        current_step_no = int(task.get("_outer_step_number", index + 1))
+                        current_step_no = _task_int(task, "_outer_step_number", index + 1)
                         target_index = step_number_to_index.get(jump_target)
 
                         if jump_target == current_step_no:

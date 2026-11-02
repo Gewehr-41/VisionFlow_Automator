@@ -122,6 +122,32 @@ class SettingsUiTests(StoreTestBase):
         self.assertLess(self.window.settings_button.x(), self.window.help_button.x(),
                         "「设置」应在「使用说明」左边")
 
+    def test_system_settings_round_trip(self):
+        dialog = self.window._create_settings_dialog()
+        try:
+            dialog.hotkey_edit.setText("ctrl+alt+f9")
+            dialog.auto_minimize_check.setChecked(False)
+            dialog.startup_check.setChecked(False)
+            self.assertTrue(self.window._save_settings(
+                dialog.proxy_edit, dialog.theme_combo, dialog))
+            self.assertEqual(settings_store.get_stop_hotkey(), "ctrl+alt+f9")
+            self.assertFalse(settings_store.get_auto_minimize())
+            self.assertFalse(settings_store.get_check_update_on_start())
+        finally:
+            settings_store.set_stop_hotkey("ctrl+c")
+            settings_store.set_auto_minimize(True)
+            settings_store.set_check_update_on_start(True)
+            dialog.deleteLater()
+
+    def test_auto_minimize_setting_is_honored(self):
+        settings_store.set_auto_minimize(False)
+        try:
+            with mock.patch.object(self.window, "showMinimized") as minimized:
+                self.window._minimize_for_run()
+                minimized.assert_not_called()
+        finally:
+            settings_store.set_auto_minimize(True)
+
     def test_settings_has_manual_update_button(self):
         dialog = self.window._create_settings_dialog()
         try:

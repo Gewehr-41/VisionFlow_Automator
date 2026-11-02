@@ -14,6 +14,7 @@ SETTINGS_FILE = os.path.join(paths.data_dir(), "saved_settings.json")
 
 DEFAULT_THEME = "light"
 THEME_NAMES = ("light", "blue", "green", "purple", "dark", "system")
+DEFAULT_STOP_HOTKEY = "ctrl+c"
 
 
 def load_settings():
@@ -70,3 +71,41 @@ def set_theme(value):
     data["theme"] = name
     save_settings(data)
     return name
+
+
+def get_stop_hotkey():
+    """脚本运行期间的全局停止热键；默认 Ctrl+C。"""
+    value = str(load_settings().get("stop_hotkey") or "").strip().lower()
+    return value or DEFAULT_STOP_HOTKEY
+
+
+def set_stop_hotkey(value):
+    """保存停止热键（合法性由设置界面调用 parse_hotkey 校验）。"""
+    data = load_settings()
+    data["stop_hotkey"] = str(value or "").strip().lower() or DEFAULT_STOP_HOTKEY
+    save_settings(data)
+    return data["stop_hotkey"]
+
+
+def get_auto_minimize():
+    """执行时是否自动最小化主窗口；默认开。"""
+    value = load_settings().get("auto_minimize", True)
+    return value if isinstance(value, bool) else True
+
+
+def set_auto_minimize(value):
+    data = load_settings()
+    data["auto_minimize"] = bool(value)
+    save_settings(data)
+
+
+def get_check_update_on_start():
+    """启动后是否自动检查更新；默认开。"""
+    value = load_settings().get("check_update_on_start", True)
+    return value if isinstance(value, bool) else True
+
+
+def set_check_update_on_start(value):
+    data = load_settings()
+    data["check_update_on_start"] = bool(value)
+    save_settings(data)

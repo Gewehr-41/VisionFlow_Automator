@@ -121,6 +121,8 @@ class FallbackStorageTests(unittest.TestCase):
         tasks.TASKS_FILE = os.path.join(self._tmp.name, "saved_tasks.json")
         g.save_presets = tasks.save_presets
         g.save_tasks = tasks.save_tasks
+        # 测试必须从空的全局面包步骤开始，不能受开发机 saved_presets.json 影响
+        g.FALLBACK_STEPS.clear()
 
     def tearDown(self):
         tasks.PRESETS_FILE = self._orig_presets

@@ -275,9 +275,9 @@ class UpdateGuiTests(unittest.TestCase):
 
 
 class StartupWiringTests(unittest.TestCase):
-    def test_main_starts_check_guarded_by_config(self):
+    def test_main_starts_check_guarded_by_setting(self):
         source = open("gui_pyside6.py", encoding="utf-8").read()
-        self.assertIn("CHECK_UPDATE_ON_START", source)
+        self.assertIn("settings_store.get_check_update_on_start()", source)
         self.assertIn("window.start_update_check(manual=False)", source)
 
     def test_version_is_set_on_application(self):

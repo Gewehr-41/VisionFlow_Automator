@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QMessageBox
 
 import config
 import preflight
+import settings_store
 from core.hotkey import GlobalHotkey
 from core.input import release_all_inputs
 from tasks import TASKS
@@ -88,6 +89,8 @@ class ExecutionControlMixin:
     def _minimize_for_run(self):
         """脚本开始执行时最小化主窗口，让目标窗口在前台；记录原窗口状态。"""
         self._auto_minimized = False
+        if not settings_store.get_auto_minimize():
+            return
         try:
             self._pre_run_window_state = self.windowState()
             if self.isMinimized():
@@ -194,15 +197,16 @@ class ExecutionControlMixin:
             return
         try:
             self._hotkey = GlobalHotkey()
-            self._hotkey.start(config.STOP_HOTKEY, self._on_global_stop_hotkey)
+            combo = settings_store.get_stop_hotkey()
+            self._hotkey.start(combo, self._on_global_stop_hotkey)
         except Exception as exc:
             self.append_log(f"注册全局停止快捷键失败: {exc}")
             self._hotkey = None
             return
         if self._hotkey is not None and self._hotkey.active:
-            self.append_log(f"已注册全局停止快捷键: {config.STOP_HOTKEY}（脚本运行期间随时可停止）")
+            self.append_log(f"已注册全局停止快捷键: {combo}（脚本运行期间随时可停止）")
         else:
-            self.append_log(f"全局停止快捷键 {config.STOP_HOTKEY} 注册失败，可能已被其它程序占用。")
+            self.append_log(f"全局停止快捷键 {combo} 注册失败，可能已被其它程序占用。")
 
     def _stop_stop_hotkey(self):
         """脚本执行结束后注销全局停止快捷键，避免影响其它程序的按键（如复制粘贴）。"""

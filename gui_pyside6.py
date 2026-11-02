@@ -121,6 +121,102 @@ from ui_common import (
 
 
 
+class HotkeyEdit(QLineEdit):
+    """点击进入“按键捕获”模式，记录一个组合键；Esc 只用于取消，不会被记录。"""
+
+    _SPECIAL = {
+        Qt.Key.Key_Tab: "tab",
+        Qt.Key.Key_Space: "space",
+        Qt.Key.Key_Return: "enter",
+        Qt.Key.Key_Enter: "enter",
+        Qt.Key.Key_Backspace: "backspace",
+        Qt.Key.Key_Delete: "delete",
+        Qt.Key.Key_Insert: "insert",
+        Qt.Key.Key_Home: "home",
+        Qt.Key.Key_End: "end",
+        Qt.Key.Key_PageUp: "pgup",
+        Qt.Key.Key_PageDown: "pgdn",
+        Qt.Key.Key_Up: "up",
+        Qt.Key.Key_Down: "down",
+        Qt.Key.Key_Left: "left",
+        Qt.Key.Key_Right: "right",
+    }
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setReadOnly(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setPlaceholderText("点击后按组合键")
+        self._capturing = False
+        self._previous = str(text)
+
+    def begin_capture(self):
+        """清空并进入捕获模式（点击文字时调用）。"""
+        if not self._capturing:
+            self._previous = self.text()
+        self.setText("")
+        self.setPlaceholderText("请按组合键（Esc 取消）")
+        self._capturing = True
+        self.setFocus()
+
+    def mousePressEvent(self, event):
+        self.begin_capture()
+        super().mousePressEvent(event)
+
+    def focusOutEvent(self, event):
+        if self._capturing and not self.text():
+            self.setText(self._previous)
+        self._capturing = False
+        self.setPlaceholderText("点击后按组合键")
+        super().focusOutEvent(event)
+
+    def _combo_from_event(self, event):
+        names = []
+        modifiers = event.modifiers()
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
+            names.append("ctrl")
+        if modifiers & Qt.KeyboardModifier.AltModifier:
+            names.append("alt")
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            names.append("shift")
+        if modifiers & Qt.KeyboardModifier.MetaModifier:
+            names.append("win")
+
+        key = event.key()
+        name = self._SPECIAL.get(key)
+        if name is None and Qt.Key.Key_F1 <= key <= Qt.Key.Key_F12:
+            name = "f" + str(key - Qt.Key.Key_F1 + 1)
+        if name is None and Qt.Key.Key_A <= key <= Qt.Key.Key_Z:
+            name = chr(key).lower()
+        if name is None and Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
+            name = chr(key)
+        if not name:
+            return ""
+        return "+".join(names + [name])
+
+    def keyPressEvent(self, event):
+        if not self._capturing:
+            super().keyPressEvent(event)
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self._capturing = False
+            self.setText(self._previous)
+            self.setPlaceholderText("点击后按组合键")
+            self.clearFocus()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta):
+            event.accept()
+            return
+        combo = self._combo_from_event(event)
+        if combo:
+            self._capturing = False
+            self.setText(combo)
+            self.setPlaceholderText("点击后按组合键")
+            self.clearFocus()
+        event.accept()
+
+
 class BlueprintWindow(BlueprintGroupMixin, BlueprintInteractionMixin,
                      BlueprintSnippetMixin, CaptureOverlayMixin, QMainWindow):
     _BASIC_FIELDS = {
@@ -3502,7 +3598,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         """构建设置对话框（测试直接调用它检查预填/保存，不弹模态）。"""
         dialog = QDialog(self)
         dialog.setWindowTitle("设置")
-        dialog.resize(560, 300)
+        dialog.resize(620, 430)
         layout = QVBoxLayout(dialog)
         theme_row = QHBoxLayout()
         theme_label = QLabel("界面风格:")
@@ -3516,6 +3612,22 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         theme_row.addWidget(theme_label)
         theme_row.addWidget(theme_combo, 1)
         layout.addLayout(theme_row)
+
+        hotkey_row = QHBoxLayout()
+        hotkey_label = QLabel("停止热键:")
+        hotkey_edit = HotkeyEdit(settings_store.get_stop_hotkey())
+        hotkey_edit.setToolTip("点击后清空，按下组合键完成；Esc 取消")
+        hotkey_row.addWidget(hotkey_label)
+        hotkey_row.addWidget(hotkey_edit, 1)
+        layout.addLayout(hotkey_row)
+
+        auto_minimize_check = QCheckBox("执行时自动最小化主窗口")
+        auto_minimize_check.setChecked(settings_store.get_auto_minimize())
+        layout.addWidget(auto_minimize_check)
+        startup_check = QCheckBox("启动时检查更新")
+        startup_check.setChecked(settings_store.get_check_update_on_start())
+        layout.addWidget(startup_check)
+
         hint = QLabel(
             "检查更新需要访问 GitHub。\n"
             "如果网络需要代理，在这里填写（例如 http://127.0.0.1:7892）。\n"
@@ -3550,6 +3662,9 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         dialog.proxy_edit = edit
         dialog.theme_combo = theme_combo
         dialog.manual_update_button = manual_button
+        dialog.hotkey_edit = hotkey_edit
+        dialog.auto_minimize_check = auto_minimize_check
+        dialog.startup_check = startup_check
         return dialog
 
     def open_settings_dialog(self):
@@ -3599,12 +3714,30 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         self._install_update(package["root"], zip_path, package)
 
     def _save_settings(self, edit, theme_combo, dialog=None):
-        """保存代理 + 界面风格；风格立即生效。"""
+        """保存代理、界面风格、停止热键和启动行为。"""
+        hotkey_edit = getattr(dialog, "hotkey_edit", None) if dialog is not None else None
+        hotkey = (hotkey_edit.text() if hotkey_edit is not None else "").strip().lower()
+        if hotkey_edit is not None:
+            try:
+                from core.hotkey import parse_hotkey
+                parse_hotkey(hotkey)
+            except ValueError:
+                QMessageBox.warning(self, "热键无效", "停止热键不能为空，请点击输入框后按一个组合键。")
+                return False
         if not self._save_update_proxy(edit, dialog=None):
             return False
         theme = theme_combo.currentData() if theme_combo is not None else "light"
         try:
             saved_theme = settings_store.set_theme(theme)
+        except OSError as exc:
+            QMessageBox.warning(self, "保存失败", f"无法写入设置文件：{exc}")
+            return False
+        try:
+            if hotkey_edit is not None:
+                settings_store.set_stop_hotkey(hotkey)
+            if dialog is not None:
+                settings_store.set_auto_minimize(dialog.auto_minimize_check.isChecked())
+                settings_store.set_check_update_on_start(dialog.startup_check.isChecked())
         except OSError as exc:
             QMessageBox.warning(self, "保存失败", f"无法写入设置文件：{exc}")
             return False
@@ -3812,7 +3945,7 @@ def main():
     except Exception:
         pass
     # 启动后自动检查一次更新：后台线程，超时/断网/限流都不影响使用（F11）
-    if getattr(config, "CHECK_UPDATE_ON_START", True):
+    if settings_store.get_check_update_on_start():
         window.start_update_check(manual=False)
     return app.exec()
 

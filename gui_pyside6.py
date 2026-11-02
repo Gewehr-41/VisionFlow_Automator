@@ -3621,12 +3621,15 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         hotkey_row.addWidget(hotkey_edit, 1)
         layout.addLayout(hotkey_row)
 
+        checks_row = QHBoxLayout()
         auto_minimize_check = QCheckBox("执行时自动最小化主窗口")
         auto_minimize_check.setChecked(settings_store.get_auto_minimize())
-        layout.addWidget(auto_minimize_check)
         startup_check = QCheckBox("启动时检查更新")
         startup_check.setChecked(settings_store.get_check_update_on_start())
-        layout.addWidget(startup_check)
+        checks_row.addWidget(auto_minimize_check)
+        checks_row.addWidget(startup_check)
+        checks_row.addStretch(1)
+        layout.addLayout(checks_row)
 
         hint = QLabel(
             "检查更新需要访问 GitHub。\n"

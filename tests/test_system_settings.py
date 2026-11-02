@@ -75,6 +75,15 @@ class HotkeyEditTests(unittest.TestCase):
         self.assertEqual(edit.text(), "f9")
 
 
+class SettingsLayoutTests(unittest.TestCase):
+    def test_minimize_and_update_checks_are_on_same_row(self):
+        source = open("gui_pyside6.py", encoding="utf-8").read()
+        self.assertIn("checks_row.addWidget(auto_minimize_check)", source)
+        self.assertIn("checks_row.addWidget(startup_check)", source)
+        self.assertNotIn("layout.addWidget(auto_minimize_check)", source)
+        self.assertNotIn("layout.addWidget(startup_check)", source)
+
+
 class SystemSettingsSourceTests(unittest.TestCase):
     def test_execution_and_startup_read_settings(self):
         execution = open("execution_control.py", encoding="utf-8").read()

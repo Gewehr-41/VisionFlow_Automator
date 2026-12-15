@@ -159,7 +159,9 @@ def check_tasks(tasks, icon_dir=None, screen_size=None):
                 issues.append(Issue(FATAL, "ocr_backend_missing", step,
                                     f"本机没有 OCR 后端（{ocr.INSTALL_COMMAND}），该步骤无法执行"))
             mode = str(task.get("ocr_match") or "contains")
-            if mode not in ("contains", "exact", "regex"):
+            if mode == "number" and not ocr.number_rule(task.get("ocr_text", "")):
+                issues.append(Issue(FATAL, "ocr_number_invalid", step, "数字条件示例：>=100、<0.5、42"))
+            if mode not in ("contains", "exact", "regex", "number"):
                 issues.append(Issue(WARNING, "ocr_match_invalid", step,
                                     f"匹配方式 {mode!r} 不认识，运行时按「包含文字」处理"))
             try:

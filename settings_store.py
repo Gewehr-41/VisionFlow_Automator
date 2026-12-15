@@ -87,6 +87,16 @@ def set_stop_hotkey(value):
     return data["stop_hotkey"]
 
 
+def get_run_as_admin():
+    return load_settings().get("run_as_admin", True) is True
+
+
+def set_run_as_admin(value):
+    data = load_settings()
+    data["run_as_admin"] = bool(value)
+    save_settings(data)
+
+
 def get_auto_minimize():
     """执行时是否自动最小化主窗口；默认开。"""
     value = load_settings().get("auto_minimize", True)

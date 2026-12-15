@@ -108,23 +108,24 @@ class MainToolbarLayoutTests(unittest.TestCase):
     def test_window_combo_is_bounded(self):
         self.assertLessEqual(self.window.window_combo.maximumWidth(), 420)
 
-    def test_tool_buttons_lay_out_four_plus_one(self):
+    def test_tool_buttons_lay_out_four_plus_two(self):
         buttons = self.window.tool_buttons
-        self.assertEqual(len(buttons), 5)
+        self.assertEqual(len(buttons), 6)
         rows = [(button.y(), button.x()) for button in buttons]
         first_row_y = rows[0][0]
         second_row_y = rows[4][0]
         self.assertGreater(second_row_y, first_row_y, "工具按钮应排成两行")
         self.assertTrue(all(row[0] == first_row_y for row in rows[:4]), "第一行 4 个")
-        self.assertEqual(rows[4][0], second_row_y, "「检查更新」单独在第二行")
+        self.assertTrue(all(row[0] == second_row_y for row in rows[4:]), "第二行 2 个")
         widths = [button.width() for button in buttons[:4]]
         self.assertLessEqual(max(widths) - min(widths), 2, "同一行按钮应等宽拉伸")
-        self.assertGreater(buttons[4].width(), buttons[0].width() * 2, "「检查更新」应横跨整行")
+        self.assertLessEqual(abs(buttons[4].width() - buttons[5].width()), 2,
+                             "第二行两个工具应等宽")
 
     def test_tool_buttons_unchanged(self):
         # 所有者 2026-10-27：「打开蓝图流程」与「检查更新」位置互换
         self.assertEqual([button.text() for button in self.window.tool_buttons],
-                         ["检查更新", "识别调试", "兜底处理", "片段", "打开蓝图流程"])
+                         ["检查更新", "识别调试", "兜底处理", "片段", "打开蓝图流程", "操作录制"])
 
 
 class L1GuardTests(unittest.TestCase):

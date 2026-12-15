@@ -18,7 +18,7 @@ from functools import partial
 import step_types
 
 from PySide6.QtCore import QRect, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QImage
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -724,8 +724,14 @@ class CaptureOverlayMixin:
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         ))
-        self.template_preview.setText("")
-        self.template_preview.setToolTip(f"{names_hint}  {pixmap.width()}x{pixmap.height()}")
+        import numpy as np
+        from core.template_match import template_warnings
+        image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+        pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
+            image.height(), image.width(), 4)
+        hints = template_warnings(pixels)
+        title = f"{names_hint}  {pixmap.width()}x{pixmap.height()}"
+        self.template_preview.setToolTip("\n".join([title, *hints]))
         self.template_preview.setVisible(True)
     def _set_template_binding_widgets(self, values, task=None):
         """把绑定图片列表写回当前识别/连点步骤的编辑控件（不落盘）。"""
@@ -1016,7 +1022,7 @@ class CaptureOverlayMixin:
         ocr_options_form.setContentsMargins(0, 0, 0, 0)
         ocr_text_edit = QLineEdit(str(detour_task.get("ocr_text") or ""))
         ocr_match_combo = QComboBox()
-        for value, label in (("contains", "包含文字"), ("exact", "完全匹配"), ("regex", "正则表达式")):
+        for value, label in (("contains", "包含文字"), ("exact", "完全匹配"), ("regex", "正则表达式"), ("number", "数字条件（如 >=100）")):
             ocr_match_combo.addItem(label, value)
         ocr_mode_index = ocr_match_combo.findData(str(detour_task.get("ocr_match") or "contains"))
         ocr_match_combo.setCurrentIndex(max(0, ocr_mode_index))
@@ -1408,11 +1414,13 @@ class CaptureOverlayMixin:
         # ⚠️ 不能像以前那样把整个 editor_actions 一起隐藏：那会连带藏掉「应用修改」，
         # 使另外 8 种步骤（delay/key_press/keyboard_move/drag/loop/condition/switch/event）
         # 在编辑器里的改动没有任何按钮可以写回（历史上就是这么错的，见 §8.1 #74）。
+        import workspace_ui
         self.capture_actions = QWidget()
         capture_layout = QGridLayout(self.capture_actions)
         capture_layout.setContentsMargins(0, 0, 0, 0)
         capture_layout.setHorizontalSpacing(6)
         capture_layout.setVerticalSpacing(4)
+        workspace_ui.install_probe(self, capture_layout)
         for index, (label, handler) in enumerate((
             ("绑定图片", self.select_template_file),
             ("记录点击点", self.start_click_capture),
@@ -1449,6 +1457,7 @@ class CaptureOverlayMixin:
         # 候选模板时它才有意义，放在勾选框右边既醒目又不额外占一行。
         # 选项取自引擎的单一来源 MATCH_STRATEGIES。
         self.match_strategy_combo = QComboBox()
+        self.match_strategy_combo.setToolTip("含同图多目标可在同一张模板的多个匹配位置中选取一个，建议框选区域。")
         for strategy_key, strategy_label in MATCH_STRATEGIES:
             self.match_strategy_combo.addItem(strategy_label, strategy_key)
         # 「多模板时」只对"靠模板识别"的步骤（normal/advanced）有意义：
@@ -1507,7 +1516,7 @@ class CaptureOverlayMixin:
         self.ocr_text_edit = QLineEdit()
         self.ocr_text_edit.setPlaceholderText("多个候选文字用 | 分隔")
         self.ocr_match_combo = QComboBox()
-        for value, label in (("contains", "包含文字"), ("exact", "完全匹配"), ("regex", "正则表达式")):
+        for value, label in (("contains", "包含文字"), ("exact", "完全匹配"), ("regex", "正则表达式"), ("number", "数字条件（如 >=100）")):
             self.ocr_match_combo.addItem(label, value)
         self.ocr_case_checkbox = QCheckBox("区分大小写")
         self.ocr_confidence_edit = QLineEdit()
@@ -1537,7 +1546,6 @@ class CaptureOverlayMixin:
         self.wait_for_combo.addItems(["1. 画面结果变化", "2. 等待目标模板出现", "3. 画面变化后目标结果出现"])
 
         add_row = partial(_add_form_row, recognition_layout)
-        add_coordinate_row = partial(_add_coordinate_row, recognition_layout)
         add_row("模板名:", self.template_edit)
         # OCR 识别方式紧跟在模板名之后：勾了就不再需要模板图（二选一）
         recognition_layout.addWidget(self.ocr_checkbox)
@@ -1546,6 +1554,10 @@ class CaptureOverlayMixin:
         # 「下一模板」之后、完成后等待与等待方式挤在同一行，同一个数据在两个窗口里
         # 的阅读顺序完全不同。
         add_row(labels["threshold"], self.threshold_edit)
+        self.threshold_edit.setToolTip("范围 0 到 1，越高越严格。可按 F6 检查当前画面的分数。")
+        self.ocr_confidence_edit.setToolTip("过滤低置信度文字，默认 0.5。按 F6 验证。")
+        timing = workspace_ui.section(recognition_layout, "等待与重试")
+        add_row = partial(_add_form_row, timing)
         add_row(labels["timeout"], self.timeout_edit)
         add_row(labels["retry_count"], self.retry_count_edit)
         add_row(labels["retry_interval"], self.retry_interval_edit)
@@ -1553,6 +1565,8 @@ class CaptureOverlayMixin:
         # X/Y 成对并排（此前 4 个坐标各占一行，输入框 529px 却只填一个短数字）
         # 「偏移」一行已于 2026-09-28 按所有者要求删除：界面不再提供偏移输入，
         # 引擎仍读 task["offset"]（缺省 (0, 0)），已有数据里的值原样保留。
+        actions = workspace_ui.section(recognition_layout, "点击与后续判断")
+        add_coordinate_row = partial(_add_coordinate_row, actions)
         add_coordinate_row("点击:", self.click_x_edit, self.click_y_edit, self.click_clear_button)
 
         # 「识别区域」组：一个步骤可以有多条区域（引擎逐条尝试）。
@@ -1575,13 +1589,13 @@ class CaptureOverlayMixin:
         next_region_button = QPushButton("框选出现位置")
         next_region_button.clicked.connect(self.start_next_region_capture)
         next_row.addWidget(next_region_button)
-        recognition_layout.addLayout(next_row)
+        actions.addLayout(next_row)
 
         wait_row = QHBoxLayout()
         wait_row.setContentsMargins(0, 0, 0, 0)
         wait_row.addWidget(QLabel("等待方式:"), 0)
         wait_row.addWidget(self.wait_for_combo, 1)
-        recognition_layout.addLayout(wait_row)
+        actions.addLayout(wait_row)
 
         options_row = QHBoxLayout()
         options_row.setContentsMargins(0, 0, 0, 0)
@@ -1592,7 +1606,7 @@ class CaptureOverlayMixin:
         self.detour_button.clicked.connect(self.open_detour_editor)
         options_row.addWidget(self.detour_button)
         options_row.addStretch(1)
-        recognition_layout.addLayout(options_row)
+        actions.addLayout(options_row)
 
         # 面板顺序：识别设置 -> 识别区域 -> 持续点击设置 -> 类型专用字段 -> 组设置
         layout.addWidget(self.recognition_group)
@@ -1673,6 +1687,14 @@ class CaptureOverlayMixin:
                 ("end_x", "终点 X", "float"),
                 ("end_y", "终点 Y", "float"),
                 ("duration", "拖曳时长(秒)", "float"),
+                ("after_wait", "执行后等待(秒)", "float"),
+            ]
+        if task_type == "mouse_click":
+            return [
+                ("click_x", "点击位置 X", "int"),
+                ("click_y", "点击位置 Y", "int"),
+                ("button", "鼠标按键", "text"),
+                ("focus_only", "仅激活目标窗口", "bool"),
                 ("after_wait", "执行后等待(秒)", "float"),
             ]
         if task_type == "click_until_gone":
@@ -1950,6 +1972,11 @@ class CaptureOverlayMixin:
             task["template"] = task["templates"][0]
         else:
             task["template"] = template_value
+            # Recorder-created recognition clicks also carry a templates list.
+            # The runtime prefers that list, so keep it in sync when the main
+            # editor changes the singular template binding.
+            if "templates" in task:
+                task["templates"] = [template_value] if template_value else []
         task["threshold"] = self._float(self.threshold_edit.text(),
                                         self._editor_float_fallback("threshold", task, config.THRESHOLD))
         task["timeout"] = self._float(self.timeout_edit.text(),

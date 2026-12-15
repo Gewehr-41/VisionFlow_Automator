@@ -16,7 +16,7 @@ from config import ICON_DIR, THRESHOLD, DEFAULT_TIMEOUT, DEFAULT_POLL_INTERVAL, 
 from core.screen import capture_screen, to_global_position, get_window_rect
 from core.template_match import (StopExecution, load_templates, match_all_templates,
                                 prune_invalid_last_hits)
-from core.input import click_position, click_global_position, drag_position, key_down, key_up
+from core.input import click_position, click_global_position, click_button_position, drag_position, key_down, key_up
 from tasks import TASKS
 from nodes import NodeGraph, TaskNode, detour_active
 
@@ -151,12 +151,18 @@ def find_leftmost_match(results, template_names):
 # 步骤字段 `match_strategy`，取值见下表；**未设置时默认"置信度最高"**。
 # 兼容：旧的 `advanced` 步骤没有这个字段，其历史语义正是"选屏幕最左的那张"，
 # 因此在迁移数据之前，未带字段的 advanced 仍按最左处理。
+INSTANCE_STRATEGIES = {"instance_left": "leftmost", "instance_right": "rightmost",
+                       "instance_top": "topmost", "instance_bottom": "bottommost"}
 MATCH_STRATEGIES = (
     ("confidence", "选置信度最高的那张"),
     ("leftmost", "选屏幕最左的那张"),
     ("rightmost", "选屏幕最右的那张"),
     ("topmost", "选屏幕最上的那张"),
     ("bottommost", "选屏幕最下的那张"),
+    ("instance_left", "含同图多目标 · 最左"),
+    ("instance_right", "含同图多目标 · 最右"),
+    ("instance_top", "含同图多目标 · 最上"),
+    ("instance_bottom", "含同图多目标 · 最下"),
 )
 DEFAULT_MATCH_STRATEGY = "confidence"
 _MATCH_STRATEGY_KEYS = {key for key, _label in MATCH_STRATEGIES}
@@ -186,6 +192,7 @@ def find_match_by_strategy(results, template_names, strategy=DEFAULT_MATCH_STRAT
     if not hits:
         return None, None, -1.0
 
+    strategy = INSTANCE_STRATEGIES.get(strategy, strategy)
     if strategy == "leftmost":
         key = lambda item: (item[0][0], -item[1])
     elif strategy == "rightmost":
@@ -451,6 +458,20 @@ def resolve_click_position(task, center=None):
     return None
 
 
+def recorded_to_global_position(task, position):
+    """把录制坐标按录制时选中的窗口当前位置转换为屏幕坐标。"""
+    x, y = position
+    if not task.get("recorded_window_coordinates"):
+        return int(x), int(y)
+    title = str(task.get("recorded_window_title") or "")
+    import pygetwindow as gw
+    windows = gw.getWindowsWithTitle(title) if title else []
+    if not windows:
+        raise RuntimeError(f"录制目标窗口不存在：{title}")
+    window = windows[0]
+    return int(window.left + x), int(window.top + y)
+
+
 def resolve_search_rect(task):
     """返回任务的匹配矩形区域（window-local 坐标），如果未配置则返回 None。"""
     rect = task.get("match_rect") or task.get("search_rect")
@@ -549,6 +570,11 @@ def match_task_templates(task, screen_img, template_names=None, stop_flag=None):
         return {}
 
     search_rects = resolve_search_rects(task)
+    strategy = get_task_match_strategy(task)
+    if strategy in INSTANCE_STRATEGIES:
+        from core.template_match import match_instances
+        return match_instances(screen_img, match_templates, search_rects,
+                               get_task_threshold(task), strategy, stop_flag)
     if search_rects:
         # 逐条尝试所有已配置的区域，取每张模板的最高分
         merged_results = {}
@@ -566,7 +592,8 @@ def match_task_templates(task, screen_img, template_names=None, stop_flag=None):
             )
             for name, result in results.items():
                 current = merged_results.get(name)
-                if current is None or result[1] > current[1]:
+                if current is None or (result[0] is not None, result[1]) > (
+                        current[0] is not None, current[1]):
                     merged_results[name] = result
         # 命中判据必须是"真的有区域给出了位置"，**不能**写成 `if merged_results:`。
         # match_all_templates 对每张模板都会返回一条记录（未命中是 (None, 最高分)），
@@ -678,7 +705,10 @@ def execute_keyboard_move_task(task, stop_flag=None, log_callback=None):
 
 def execute_key_press_task(task, stop_flag=None, log_callback=None):
     """执行按键步骤：支持一次执行多次按下，并设置每次之间的间隔。"""
-    key = str(task.get("key") or task.get("template") or "E").upper()
+    key = str(task.get("key") or task.get("template") or "E").strip().lower()
+    keys = [part.strip() for part in key.split("+") if part.strip()]
+    if not keys:
+        keys = ["e"]
     hold_time = _task_float(task, "hold_time", 0.1)
     delay_before = max(0.0, _task_float(task, "delay_before", 0.0))
     try:
@@ -708,11 +738,15 @@ def execute_key_press_task(task, stop_flag=None, log_callback=None):
         if stop_flag is not None and stop_flag.is_set():
             log("用户中止脚本执行。", log_callback)
             return False
-        key_down(key)
-        if interruptible_sleep(max(0.05, hold_time), stop_flag):
-            key_up(key)
-            return False
-        key_up(key)
+        pressed=[]
+        try:
+            for part in keys:
+                key_down(part);pressed.append(part)
+            if interruptible_sleep(max(0.05, hold_time), stop_flag):
+                return False
+        finally:
+            for part in reversed(pressed):
+                key_up(part)
         if index < press_count - 1 and press_interval > 0:
             if interruptible_sleep(press_interval, stop_flag):
                 return False
@@ -732,6 +766,20 @@ def execute_drag_task(task, stop_flag=None, log_callback=None):
     end_x = _task_float(task, "end_x", 100)
     end_y = _task_float(task, "end_y", 100)
     duration = _task_float(task, "duration", 0.25)
+    if task.get("recorded_window_coordinates"):
+        title=str(task.get("recorded_window_title") or "")
+        try:
+            import pygetwindow as gw
+            windows=gw.getWindowsWithTitle(title) if title else []
+            if not windows:
+                log(f"录制目标窗口不存在：{title}",log_callback)
+                return False
+            win=windows[0]
+            start_x,start_y=start_x+win.left,start_y+win.top
+            end_x,end_y=end_x+win.left,end_y+win.top
+        except Exception as exc:
+            log(f"获取录制目标窗口坐标失败：{exc}",log_callback)
+            return False
     log(f"\n>>> 拖曳任务: {task.get('description', '拖拽操作')}", log_callback)
 
     if stop_flag is not None and stop_flag.is_set():
@@ -746,6 +794,51 @@ def execute_drag_task(task, stop_flag=None, log_callback=None):
         log(f"  拖曳完成后等待 {after_wait} 秒。", log_callback)
         if interruptible_sleep(after_wait, stop_flag):
             return False
+    return True
+
+
+def execute_mouse_click_task(task, stop_flag=None, log_callback=None):
+    """执行录制生成的坐标点击或仅激活窗口步骤。"""
+    if stop_flag is not None and stop_flag.is_set():
+        return False
+    if task.get("focus_only"):
+        title = task.get("recorded_window_title") or getattr(config, "TARGET_WINDOW_TITLE", None)
+        if title:
+            try:
+                import pygetwindow as gw
+                wins = gw.getWindowsWithTitle(title)
+                if not wins:
+                    log(f"目标窗口不存在，无法激活：{title}", log_callback)
+                    return False
+                win = wins[0]
+                if win.isMinimized:
+                    win.restore()
+                win.activate()
+            except Exception as exc:
+                log(f"激活目标窗口失败：{exc}", log_callback)
+                return False
+    else:
+        position = task.get("click_position") or task.get("fallback_position")
+        if position is None and task.get("click_x") is not None and task.get("click_y") is not None:
+            position = (task.get("click_x"), task.get("click_y"))
+        if position is None:
+            raise ValueError("坐标点击步骤缺少 click_x/click_y。")
+        if isinstance(position, dict):
+            position = (position.get("x"), position.get("y"))
+        if position[0] is None or position[1] is None:
+            raise ValueError("坐标点击步骤的坐标无效。")
+        try:
+            if "recorded_window_coordinates" in task:
+                x, y = recorded_to_global_position(task, position)
+            else:
+                x, y = to_global_position(*position)
+        except Exception as exc:
+            log(str(exc), log_callback)
+            return False
+        click_button_position(x, y, task.get("button", "left"))
+    after_wait = max(0.0, _task_float(task, "after_wait", 0.0))
+    if after_wait and interruptible_sleep(after_wait, stop_flag):
+        return False
     return True
 
 
@@ -972,6 +1065,8 @@ def _ocr_text_matches(text, pattern, mode="contains", case_sensitive=False):
     pattern = str(pattern or "")
     if not text or not pattern:
         return False
+    if mode == "number":
+        return ocr.number_matches(text, pattern)
     haystack = text if case_sensitive else text.casefold()
     if mode == "regex":
         flags = 0 if case_sensitive else re.IGNORECASE
@@ -1021,7 +1116,8 @@ def _recognize_text_step(task, screen_img):
     rects = resolve_search_rects(task) or [None]
     fuzzy_best = (None, None, 0.0)
     for rect in rects:
-        blocks = ocr.recognize(screen_img, rect)
+        blocks = (ocr.recognize_numbers(screen_img, rect) if mode == "number"
+                  else ocr.recognize(screen_img, rect))
         best = (None, None, 0.0)
         for block in blocks:
             if block.score < min_confidence:
@@ -1030,7 +1126,7 @@ def _recognize_text_step(task, screen_img):
                 if best[1] is None or block.score > best[2]:
                     best = (block.text, block.center, block.score)
                 continue
-            if fuzzy and _ocr_fuzzy_matches(block.text, pattern, mode, case_sensitive, fuzzy_ratio):
+            if mode != "number" and fuzzy and _ocr_fuzzy_matches(block.text, pattern, mode, case_sensitive, fuzzy_ratio):
                 if fuzzy_best[1] is None or block.score > fuzzy_best[2]:
                     fuzzy_best = (block.text, block.center, block.score)
         if best[1] is not None:
@@ -1057,6 +1153,8 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
         return execute_key_press_task(task, stop_flag=stop_flag, log_callback=log_callback)
     if task_type == "drag":
         return execute_drag_task(task, stop_flag=stop_flag, log_callback=log_callback)
+    if task_type == "mouse_click":
+        return execute_mouse_click_task(task, stop_flag=stop_flag, log_callback=log_callback)
     if task_type == "click_until_gone":
         return execute_click_until_gone_task(task, stop_flag=stop_flag, log_callback=log_callback)
 
@@ -1098,7 +1196,12 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
     if task.get("click", True) and not click_requires_match and fixed_click is not None:
         click_x, click_y = fixed_click
         offset = task.get("offset", (0, 0))
-        click_global_position(click_x, click_y, offset)
+        if task.get("recorded_mouse_button"):
+            click_x, click_y = recorded_to_global_position(task, (click_x, click_y))
+            click_button_position(click_x + offset[0], click_y + offset[1],
+                                  task["recorded_mouse_button"])
+        else:
+            click_global_position(click_x, click_y, offset)
         log(f"  直接点击记录坐标: ({click_x + offset[0]}, {click_y + offset[1]})", log_callback)
         wait_for_step_result(task, template_name=tpl_name, next_template_names=task.get("next_template"), log_callback=log_callback, stop_flag=stop_flag)
         after_wait = max(0.0, _task_float(task, "after_wait", 0.0))
@@ -1118,14 +1221,32 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
             return False
 
         screen_img = capture_screen()
-        if use_ocr:
-            matched_name, center, conf = _recognize_text_step(task, screen_img)
+        with recognition_debug.measure("OCR" if use_ocr else "模板") as details:
+            if use_ocr:
+                matched_name, center, conf = _recognize_text_step(task, screen_img)
+            else:
+                results = match_task_templates(task, screen_img, template_names, stop_flag=stop_flag)
+                # 多张候选模板时按步骤自己的策略挑一张（默认"置信度最高"）
+                matched_name, center, conf = find_match_by_strategy(
+                    results, template_names, get_task_match_strategy(task)
+                )
+        threshold = (max(0.0, _task_float(task, "ocr_min_confidence", 0.0))
+                     if use_ocr else get_task_threshold(task))
+        display_name = matched_name or (task.get("ocr_text") if use_ocr else tpl_name)
+        if center is not None:
+            details["score"] = conf
+        elif use_ocr:
+            details["reason"] = "没有符合文字规则和置信度要求的文本"
+        elif not results:
+            details["reason"] = "没有可用模板，请检查绑定和图标文件"
         else:
-            results = match_task_templates(task, screen_img, template_names, stop_flag=stop_flag)
-            # 多张候选模板时按步骤自己的策略挑一张（默认"置信度最高"）
-            matched_name, center, conf = find_match_by_strategy(
-                results, template_names, get_task_match_strategy(task)
-            )
+            display_name, (_, peak) = max(results.items(), key=lambda item: item[1][1])
+            if peak <= -1:
+                details["reason"] = "无有效得分，请检查区域和模板尺寸"
+            else:
+                details["score"] = peak
+                details["reason"] = ("候选分数低于阈值" if peak < threshold
+                                     else "候选未通过最终校验，请检查颜色、位置和缩放")
         if center is None:
             confirm_streak = 0
             confirm_name = None
@@ -1133,10 +1254,11 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
         # 「识别调试」面板读的就是这里记下的快照（worker 线程写、GUI 线程读）
         recognition_debug.record(
             screen_img,
-            template=matched_name or tpl_name,
+            template=display_name,
             center=center,
             confidence=conf,
-            threshold=get_task_threshold(task),
+            threshold=threshold,
+            details=details,
             task=description,
             hit=center is not None,
             elapsed=time.time() - start_time,
@@ -1172,7 +1294,11 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
                 else:
                     screen_x, screen_y = to_global_position(center[0], center[1])
                     click_source = "识别中心"
-                click_global_position(screen_x, screen_y, offset)
+                if task.get("recorded_mouse_button"):
+                    click_button_position(screen_x + offset[0], screen_y + offset[1],
+                                          task["recorded_mouse_button"])
+                else:
+                    click_global_position(screen_x, screen_y, offset)
                 log(f"  已点击{click_source}: ({screen_x + offset[0]}, {screen_y + offset[1]})", log_callback)
 
             wait_mode = task.get("wait_for", "time")
@@ -1491,6 +1617,9 @@ def run_task_queue(tasks, loop=False, stop_flag=None, log_callback=None, executi
 
 
 if __name__ == "__main__":
+    from startup_permissions import relaunch_if_needed
+    if relaunch_if_needed():
+        raise SystemExit(0)
     # 源码直接运行 main.py 时也启用「上次命中点」持久化
     try:
         import paths

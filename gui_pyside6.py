@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
 
 import config
 import paths
+import workspace_ui
 import ui_theme
 import step_types
 from main import reload_templates
@@ -262,6 +263,7 @@ class BlueprintWindow(BlueprintGroupMixin, BlueprintInteractionMixin,
         self.execution_states = dict(execution_states or {})
         self.setWindowTitle(f"蓝图流程 - PySide6（v{config.APP_VERSION}）")
         self.resize(1480, 860)
+        workspace_ui.fit_desktop(self)
 
         self.scene = BlueprintScene(self)
         self.view = BlueprintView(self)
@@ -327,6 +329,9 @@ class BlueprintWindow(BlueprintGroupMixin, BlueprintInteractionMixin,
         canvas_panel = QGroupBox("蓝图流程")
         canvas_layout = QVBoxLayout(canvas_panel)
         canvas_layout.addWidget(toolbar)
+        nav = QHBoxLayout()
+        workspace_ui.install_search(self, nav)
+        canvas_layout.addLayout(nav)
         canvas_layout.addWidget(self.breadcrumb_bar)
         canvas_layout.addWidget(self.view, 1)
 
@@ -1007,7 +1012,7 @@ class BlueprintWindow(BlueprintGroupMixin, BlueprintInteractionMixin,
     def change_type(self, index):
         if not (0 <= index < len(self.tasks)):
             return
-        types = ["normal", "loop", "keyboard_move", "key_press", "drag", "click_until_gone", "delay", "condition", "switch", "event"]
+        types = ["normal", "loop", "keyboard_move", "key_press", "drag", "mouse_click", "click_until_gone", "delay", "condition", "switch", "event"]
         current = self.tasks[index].get("type", "normal")
         labels = [step_types.type_label(value) for value in types]
         current_label = step_types.type_label(current)
@@ -1077,7 +1082,7 @@ class BlueprintWindow(BlueprintGroupMixin, BlueprintInteractionMixin,
 
 
     def add_task(self, group_id=None, position=None):
-        labels = [step_types.type_label(value) for value in ["normal", "loop", "keyboard_move", "key_press", "drag", "click_until_gone", "delay"]]
+        labels = [step_types.type_label(value) for value in ["normal", "loop", "keyboard_move", "key_press", "drag", "mouse_click", "click_until_gone", "delay"]]
         selected, ok = QInputDialog.getItem(self, "新增步骤类型", "请选择步骤类型:", labels, 0, False)
         if not ok:
             return
@@ -1269,6 +1274,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         self.setWindowTitle(f"视觉识别自动脚本 - PySide6（v{config.APP_VERSION}）")
         self.resize(1180, 860)
         self.setMinimumSize(980, 720)
+        workspace_ui.fit_desktop(self)
 
         self.stop_event = threading.Event()
         self.pause_event = threading.Event()
@@ -1396,6 +1402,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
 
         control_bar = QHBoxLayout()
         self.start_button = QPushButton("开始执行")
+        self.start_button.setStyleSheet("QPushButton:enabled {background:#15803d;color:white;border-color:#15803d;} QPushButton:hover {background:#166534;}")
         self.start_button.clicked.connect(self.start_script)
         self.start_current_button = QPushButton("从当前步骤执行")
         self.start_current_button.clicked.connect(self.start_from_current)
@@ -1464,7 +1471,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         self.task_buttons = []
 
         # 全局工具：不折叠，直接摆在面板上（所有者 2026-10-26：面板空着不如把工具都放出来）
-        # 4 列网格 → 前 4 个工具一行，第 5 个（打开蓝图流程）落到第二行
+        # 4 列网格 → 前 4 个工具一行，后续工具在第二行各占 2 列
         self.tool_buttons = []
         self.tool_actions = {}          # 兼容旧引用：标签 -> 按钮
         tool_specs = [
@@ -1473,6 +1480,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             ("兜底处理", self.open_fallback_editor),
             ("片段", self.open_snippet_menu),
             ("打开蓝图流程", self.open_blueprint),
+            ("操作录制", self.open_recorder),
         ]
         tool_grid = QGridLayout()
         tool_grid.setContentsMargins(0, 0, 0, 0)
@@ -1481,17 +1489,19 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         for index, (label, handler) in enumerate(tool_specs):
             button = QPushButton(label)
             button.clicked.connect(handler)
-            # 4+1 布局，但按钮横向**等比拉伸**：面板变宽时按钮跟着变宽，不再大小不一。
-            # 第 5 个「打开蓝图流程」横跨整行，避免第二行只占 1/4 显得空。
+            # 按钮横向等比拉伸，确保窗口宽度变化时工具入口易于点击。
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             if index < 4:
                 tool_grid.addWidget(button, 0, index)
             else:
-                tool_grid.addWidget(button, 1, 0, 1, 4)
+                tool_grid.addWidget(button, 1, (index - 4) * 2, 1, 2)
             self.tool_buttons.append(button)
             self.tool_actions[label] = button
         for column in range(4):
             tool_grid.setColumnStretch(column, 1)
+        nav = QHBoxLayout()
+        workspace_ui.install_search(self, nav)
+        task_layout.addLayout(nav)
         task_layout.addLayout(tool_grid)
 
         # 任务列表右键菜单：常用编辑动作不必回按钮区找（列表此前完全没有右键菜单）
@@ -1587,6 +1597,10 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         self.log_box.setReadOnly(True)
         # M6：日志最多保留 5000 行，避免长脚本/循环执行无限增长导致卡顿
         self.log_box.setMaximumBlockCount(5000)
+        self.failure_link = QPushButton()
+        self.failure_link.hide()
+        self.failure_link.clicked.connect(lambda: workspace_ui.open_failure(self))
+        log_layout.addWidget(self.failure_link)
         log_layout.addWidget(self.log_box)
         content_splitter = QSplitter(Qt.Orientation.Vertical)
         content_splitter.addWidget(splitter)
@@ -1853,6 +1867,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
                           ("hold_time", "持续时间", "float"), ("press_count", "按下次数", "int"),
                           ("press_interval", "每次间隔(秒)", "float"), ("after_wait", "执行后等待(秒)", "float")),
             "drag": (("start_x", "起点 X", "float"), ("start_y", "起点 Y", "float"), ("end_x", "终点 X", "float"), ("end_y", "终点 Y", "float"), ("duration", "拖曳时间", "float"), ("after_wait", "执行后等待(秒)", "float")),
+            "mouse_click": (("click_x", "点击位置 X", "int"), ("click_y", "点击位置 Y", "int"), ("button", "鼠标按键", "text"), ("focus_only", "仅激活目标窗口", "bool"), ("after_wait", "执行后等待(秒)", "float")),
             "delay": (("duration", "延迟时间", "float"),),
             "condition": (("condition_templates", "条件模板(逗号分隔)", "templates"), ("condition_operator", "条件运算", "text"), ("condition_true_jump_to", "成立跳转步骤号", "int"), ("condition_false_jump_to", "不成立跳转步骤号", "int"), ("condition_invert", "反转结果", "bool"), ("threshold", "匹配阈值(0-1)", "float")),
             "switch": (("switch_value", "选择值", "text"), ("switch_cases", "分支(值:步骤号)", "cases"), ("switch_default_jump_to", "默认步骤号", "int")),
@@ -3098,6 +3113,10 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         runner = getattr(self, "_update_runner", None)
         if runner is not None:
             runner.running = False
+        if result is None:
+            message = "更新检查未返回结果，请稍后重试。"
+            self.append_log(message)
+            return
         if result.error:
             self.append_log(f"更新检查未完成：{result.error}")
             if manual:
@@ -3405,6 +3424,8 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             label.setText("本次耗时 --")
         else:
             label.setText(f"本次耗时 {self._format_run_elapsed(elapsed)}")
+            if getattr(self, "_float_bar", None):
+                self._float_bar.clock.setText(self._format_run_elapsed(elapsed))
 
     def _begin_run_timing(self):
         """脚本开始执行：记录起点并每 200ms 刷新一次耗时。"""
@@ -3635,6 +3656,10 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         checks_row.addWidget(startup_check)
         checks_row.addStretch(1)
         layout.addLayout(checks_row)
+        dialog.admin_check = QCheckBox("以管理员身份启动（下次启动生效）")
+        dialog.admin_check.setChecked(settings_store.get_run_as_admin())
+        dialog.admin_check.setToolTip("取消 Windows 授权后，本次将以普通权限启动。")
+        layout.addWidget(dialog.admin_check)
 
         hint = QLabel(
             "检查更新需要访问 GitHub。\n"
@@ -3746,6 +3771,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             if dialog is not None:
                 settings_store.set_auto_minimize(dialog.auto_minimize_check.isChecked())
                 settings_store.set_check_update_on_start(dialog.startup_check.isChecked())
+                settings_store.set_run_as_admin(dialog.admin_check.isChecked())
         except OSError as exc:
             QMessageBox.warning(self, "保存失败", f"无法写入设置文件：{exc}")
             return False
@@ -3814,6 +3840,11 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             QMessageBox.information(self, "使用说明", f"未找到 README.md：{readme}")
 
     def _set_running_state(self, running):
+        workspace_ui.floating(self, running)
+        self.float_option.setEnabled(not running)
+        self.detailed.setEnabled(not running)
+        if running:
+            self.failure_link.hide()
         self.mode_combo.setEnabled(not running)
         self.task_list.setEnabled(not running)
         self.apply_button.setEnabled(not running)
@@ -3851,9 +3882,17 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
     @Slot(dict)
     def on_execution_started(self, task):
         task_id = str(task.get("id"))
+        if getattr(self, "_float_bar", None):
+            self._float_bar.info.setText(str(task.get("description") or task.get("template") or "运行中"))
         self.execution_states[task_id] = "running"
         if self.blueprint_window is not None:
             self.blueprint_window.update_execution_state(task_id, "running")
+            bp = self.blueprint_window
+            if getattr(bp, "follow_check", None) and bp.follow_check.isChecked():
+                for node in bp._node_items.values():
+                    if str(node.task.get("id")) == task_id and node.isVisible():
+                        bp.view.centerOn(node)
+                        break
         index = self._mark_running_task(task_id)
         if index is not None:
             self.current_task_index = index
@@ -3875,6 +3914,9 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             self.progress_bar.setValue(max(self._run_done, min(self.progress_bar.value(), self._run_total)))
             self.progress_bar.setFormat("%v / %m 步")
         if state in ("failed", "timeout", "error"):
+            self.failure_link.setText(f"定位失败步骤  ·  {task.get('description') or task_id}")
+            self.failure_link.setProperty("task_id", task_id)
+            self.failure_link.show()
             self._set_status("error", f"第 {self._run_done}/{getattr(self, '_run_total', self._run_done)} 步失败")
         self.append_log(f"步骤结果: {task.get('description', task.get('template', '未命名'))} -> {state}")
 
@@ -3899,6 +3941,12 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
 
 
     def closeEvent(self, event):
+        recorder = getattr(self, "_recorder_panel", None)
+        if recorder is not None and recorder.recorder.running:
+            recorder._close_main_after_stop = True
+            recorder.end()
+            event.ignore()
+            return
         if self._hotkey is not None:
             self._hotkey.stop()
             self._hotkey = None
@@ -3912,6 +3960,18 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
                 return
         event.accept()
 
+    def open_recorder(self):
+        """打开用于录制和整理用户操作的面板。"""
+        from recorder_ui import RecorderPanel
+        panel = getattr(self, "_recorder_panel", None)
+        if panel is None:
+            panel = RecorderPanel(self)
+            self._recorder_panel = panel
+        panel.refresh_windows()
+        panel.show()
+        panel.raise_()
+        panel.activateWindow()
+
 
 def _apply_window_icon(app):
     """打包版有 app.ico 时，窗口/任务栏也用同一个图标；源码运行没有就跳过。"""
@@ -3924,6 +3984,9 @@ def _apply_window_icon(app):
 
 
 def main():
+    from startup_permissions import relaunch_if_needed
+    if relaunch_if_needed():
+        return 0
     app = QApplication(sys.argv)
     # 应用自身是浅色 QSS；必须显式压住 Windows 深色模式，否则会出现半黑半白、白字白底
     ui_theme.apply(app)
@@ -3948,6 +4011,12 @@ def main():
     app.setApplicationVersion(config.APP_VERSION)
     window = PySide6ScriptWindow()
     window.show()
+    if "--smoke-test" in sys.argv:
+        app.processEvents()
+        window.open_blueprint()
+        window.open_recognition_debug()
+        app.processEvents()
+        return 0 if window.isVisible() and window.blueprint_window.isVisible() and window.recognition_debug_window.isVisible() else 1
     try:
         ui_theme.apply_title_bar(window)
     except Exception:

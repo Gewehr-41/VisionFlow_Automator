@@ -245,6 +245,17 @@ class UpdateGuiTests(unittest.TestCase):
             self.window._on_update_result(info, manual=False)
         self.assertIn("更新检查未完成", self._logs())
 
+    def test_missing_update_result_is_handled_without_callback_exception(self):
+        with mock.patch.object(g, "report_check_failure", return_value=None) as reporter:
+            self.window._on_update_result(None, manual=True)
+        self.assertFalse(reporter.called)
+        self.assertIn("未返回结果", self._logs())
+
+    def test_missing_auto_update_result_only_logs(self):
+        with mock.patch.object(g, "report_check_failure", side_effect=AssertionError("自动检查不该弹窗")):
+            self.window._on_update_result(None, manual=False)
+        self.assertIn("未返回结果", self._logs())
+
     def test_manual_check_failure_shows_dialog(self):
         info = uc.UpdateInfo(False, "", config.APP_VERSION, "", "", "HTTP 403")
         with mock.patch.object(g, "report_check_failure", return_value=None) as reporter:

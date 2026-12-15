@@ -33,6 +33,14 @@ COARSE_MISS_MARGIN = 0.12        # 粗搜最高分低于「阈值-该值」时�
 USE_TEMPLATE_MASK = True
 COLOR_CHECK_ENABLED = True
 COLOR_CHECK_TOLERANCE = 48.0
+COLOR_GRID_ENABLED = True
+STATIC_MISS_CACHE = True
+LOCAL_CHANGE_SEARCH = True
+FINE_SCALE_SEARCH = True
+STRUCTURE_RERANK = False
+ADAPTIVE_PYRAMID = True
+EDGE_RERANK = False
+OCR_RETRY_LINE = True
 # 3) 多帧确认：大于 1 时连续命中同样位置 N 帧才点击（1=旧行为）
 RECOGNITION_CONFIRM_FRAMES = 1
 # 4) OCR：区域裁剪预处理 + 编辑距离模糊匹配
@@ -53,7 +61,7 @@ FEATURE_MIN_MATCHES = 10
 
 # ==================== 版本与自动更新（F11） ====================
 # 程序版本号：打包版与源码版同源。发版时改这里 + 打同号 tag。
-APP_VERSION = "0.5.5"
+APP_VERSION = "0.6.0"
 UPDATE_REPO = "Gewehr-41/VisionFlow_Automator"   # GitHub 仓库（查 Releases）
 CHECK_UPDATE_ON_START = True       # 启动后在后台检查一次更新（只提示，不自动下载）
 UPDATE_CHECK_TIMEOUT = 4.0         # 单次请求超时（秒）；超时/断网时静默跳过

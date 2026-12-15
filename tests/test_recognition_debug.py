@@ -168,6 +168,27 @@ class DebugWindowTests(unittest.TestCase):
         self.window.refresh_from_snapshot()
         self.assertIn("b", self.window.info_label.text(), "「立即刷新」不受暂停影响")
 
+    def test_trial_preserves_threshold_and_history(self):
+        with recognition_debug.measure("模板") as details:
+            recognition_debug.region((5, 5, 40, 30), cached=True)
+        details.update(score=.72, reason="候选分数低于阈值")
+        recognition_debug.set_history_enabled(True)
+        recognition_debug.record(_frame(), threshold=.8, details=details)
+        self.window._render_history_entry(recognition_debug.history_snapshot()[-1])
+        self.assertIn("缓存复用 1", self.window.info_label.text())
+        self.assertIn("低于", self.window.comparison.text())
+        self.window.trial.setValue(.7)
+        self.assertIn("达到", self.window.comparison.text())
+        self.assertEqual(recognition_debug.snapshot()["threshold"], .8)
+        self.window.clear_button.click()
+        self.assertFalse(self.window.trial.isEnabled())
+
+    def test_valid_hit_beats_rejected_higher_score(self):
+        with mock.patch.object(main, "templates", {"a": object()}), mock.patch.object(
+                main, "resolve_search_rects", return_value=[(0, 0, 10, 10), (10, 10, 30, 30)]), mock.patch.object(
+                main, "match_all_templates", side_effect=[{"a": (None, .99)}, {"a": ((15, 15), .85)}]):
+            self.assertEqual(main.match_task_templates({}, _frame(), ["a"])["a"][0], (15, 15))
+
     def test_clear_button_resets_panel(self):
         recognition_debug.record(_frame(), template="a", hit=True)
         self.window.refresh_from_snapshot()

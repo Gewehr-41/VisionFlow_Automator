@@ -11,6 +11,10 @@ from config import CLICK_DELAY
 user32 = ctypes.windll.user32
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
 
 # 记录脚本当前按住的键盘按键，便于紧急停止时统一释放。
 _PRESSED_KEYS = set()
@@ -104,3 +108,21 @@ def click_global_position(x, y, offset=(0, 0), duration=CLICK_DELAY):
         _win32_click(target_x, target_y, duration=duration)
     except Exception:
         pyautogui.click(target_x, target_y, duration=duration)
+
+
+def click_button_position(x, y, button="left", duration=CLICK_DELAY):
+    """按指定鼠标键点击屏幕坐标。"""
+    flags = {
+        "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+    }
+    down, up = flags.get(str(button).lower(), flags["left"])
+    if duration > 0:
+        time.sleep(min(float(duration), 0.05))
+    user32.SetCursorPos(int(x), int(y))
+    user32.mouse_event(down, 0, 0, 0, 0)
+    try:
+        time.sleep(0.02)
+    finally:
+        user32.mouse_event(up, 0, 0, 0, 0)

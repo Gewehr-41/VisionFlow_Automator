@@ -8,15 +8,20 @@
 4. 候选去重 + 确定性选择（不再同分随机），配合执行层的多帧确认；
 5. 模板匹配失败时可用 ORB 特征匹配兜底（缩放/分辨率变化）。
 """
+from contextlib import contextmanager
 import hashlib
 import json
 import math
 import random
+from collections import OrderedDict
+import threading
+import time
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+import recognition_debug
 import config
 from config import THRESHOLD, USE_MULTI_SCALE, SCALE_RANGE, SCALE_STEP
 from diagnostics import warn
@@ -27,11 +32,36 @@ class StopExecution(Exception):
 
 
 # 缓存：id(模板数组) -> 灰度图 / 缩放版本 / ORB 特征
+_miss = threading.local()
 _GRAY_CACHE = {}
-_SCALED_CACHE = {}
+_SCALED_CACHE = OrderedDict()
+_SCALE_LOCK = threading.Lock()
+_SCALE_LIMIT = 64 * 1024 * 1024
+_scale_bytes = 0
+
+
+def _scale_size(pair):
+    return sum(a.nbytes for a in pair if a is not None)
+
+
+def _cache_scale(key, pair):
+    global _scale_bytes
+    size = _scale_size(pair)
+    if size > _SCALE_LIMIT:
+        return
+    with _SCALE_LOCK:
+        if key in _SCALED_CACHE:
+            return
+        while _SCALED_CACHE and _scale_bytes + size > _SCALE_LIMIT:
+            _scale_bytes -= _scale_size(_SCALED_CACHE.popitem(last=False)[1])
+        _SCALED_CACHE[key] = pair
+        _scale_bytes += size
+
+
 _ORB_CACHE = {}
 # 最近一次命中位置：模板名 -> (x, y)。用于「上次位置优先搜索」。
 _LAST_HITS = {}
+_SEARCH_HINTS = {}  # name -> (signature, height, stable hits, relative scale)
 # 每个模板上次命中时对应的图片内容签名；图片换了 -> 签名不同 -> 命中点失效
 _LAST_HIT_SIGNATURES = {}
 # 模板首次命中时的屏幕高度：用于分辨率归一化（换分辨率时自动缩放）
@@ -44,8 +74,13 @@ _MASK_ALPHA_THRESHOLD = 8
 
 def clear_template_cache():
     """模板重新加载/绑定后清空图像缓存（命中点保留，靠内容签名判断是否失效）。"""
+    _miss.entry = None
     _GRAY_CACHE.clear()
-    _SCALED_CACHE.clear()
+    _SEARCH_HINTS.clear()
+    global _scale_bytes
+    with _SCALE_LOCK:
+        _SCALED_CACHE.clear()
+        _scale_bytes = 0
     _ORB_CACHE.clear()
     _SIGNATURE_CACHE.clear()
 
@@ -73,7 +108,9 @@ def set_last_hits_path(path):
 
 def clear_last_hits():
     """清空内存中的命中点（不删除文件）。"""
+    _miss.entry = None
     _LAST_HITS.clear()
+    _SEARCH_HINTS.clear()
     _LAST_HIT_SIGNATURES.clear()
     _LAST_HIT_SCREEN_HEIGHTS.clear()
 
@@ -154,8 +191,20 @@ def prune_invalid_last_hits(templates):
     return removed
 
 
+@contextmanager
+def preview_only():
+    previous = getattr(_miss, "preview", False)
+    _miss.preview = True
+    try:
+        yield
+    finally:
+        _miss.preview = previous
+
+
 def _get_last_hit(name, tpl):
     """取模板的上次命中点；图片内容已变化时立即失效并返回 None。"""
+    if getattr(_miss, "preview", False):
+        return None
     center = _LAST_HITS.get(name)
     if center is None:
         return None
@@ -257,9 +306,11 @@ def _template_mask(tpl):
 def _scaled_template(tpl, scale):
     """按比例缩放模板（灰/掩膜），带缓存。"""
     cache_key = (id(tpl), tpl.shape, round(float(scale), 4))
-    cached = _SCALED_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    with _SCALE_LOCK:
+        cached = _SCALED_CACHE.get(cache_key)
+        if cached is not None:
+            _SCALED_CACHE.move_to_end(cache_key)
+            return cached
     _bgr, gray, _alpha = _split_template(tpl)
     mask = _template_mask(tpl)
     if abs(scale - 1.0) < 1e-6:
@@ -272,7 +323,7 @@ def _scaled_template(tpl, scale):
             scaled_mask = cv2.resize(mask, (scaled_gray.shape[1], scaled_gray.shape[0]),
                                      interpolation=cv2.INTER_NEAREST)
         result = (scaled_gray, scaled_mask)
-    _SCALED_CACHE[cache_key] = result
+    _cache_scale(cache_key, result)
     return result
 
 
@@ -289,6 +340,22 @@ def _color_distance(tpl_bgr, tpl_mask, patch_bgr, patch_mask=None):
     return float(diff)
 
 
+def template_warnings(rgba):
+    """Quality hints for the original RGBA preview, independent of matching."""
+    visible = rgba[:, :, 3] > _MASK_ALPHA_THRESHOLD
+    if not visible.any():
+        return ["模板完全透明，请重新截图"]
+    hints = []
+    if min(visible.shape) < 16:
+        hints.append("短边不足 16 像素，建议包含更多轮廓")
+    if visible.mean() < 0.25:
+        hints.append("透明区域过多，建议裁剪边缘")
+    gray = cv2.cvtColor(rgba, cv2.COLOR_RGBA2GRAY)
+    if gray[visible].std() < 8:
+        hints.append("灰度对比度低，建议包含文字或图标边缘")
+    return hints
+
+
 def _color_check(tpl_bgr, tpl_mask, screen_bgr, left, top, width, height, patch_mask=None):
     tolerance = float(getattr(config, "COLOR_CHECK_TOLERANCE", 48.0))
     if tolerance <= 0:
@@ -296,7 +363,24 @@ def _color_check(tpl_bgr, tpl_mask, screen_bgr, left, top, width, height, patch_
     patch = screen_bgr[top:top + height, left:left + width]
     if patch_mask is not None and patch_mask.shape[:2] != patch.shape[:2]:
         patch_mask = None
-    return _color_distance(tpl_bgr, tpl_mask, patch, patch_mask) <= tolerance
+    if _color_distance(tpl_bgr, tpl_mask, patch, patch_mask) > tolerance:
+        return False
+    if (tpl_mask is not None or min(width, height) < 9
+            or not config.COLOR_GRID_ENABLED):
+        return True
+    # Compare spatial color distribution only after the inexpensive mean check.
+    grid = cv2.resize(tpl_bgr, (3, 3), interpolation=cv2.INTER_AREA)
+    other = cv2.resize(patch, (3, 3), interpolation=cv2.INTER_AREA)
+    if cv2.norm(grid, other, cv2.NORM_L2) > tolerance * 1.5 * math.sqrt(grid.size):
+        return False
+    # A small contrasting detail can disappear in a 3x3 average.
+    if min(width, height) >= 16:
+        detail = cv2.resize(tpl_bgr, (8, 8), interpolation=cv2.INTER_AREA)
+        candidate = cv2.resize(patch, (8, 8), interpolation=cv2.INTER_AREA)
+        errors = cv2.absdiff(detail, candidate).mean(axis=2)
+        if np.count_nonzero(errors > tolerance * 2.5) >= 2:
+            return False
+    return True
 
 
 def _crop_screen(screen_bgr, rect):
@@ -310,9 +394,67 @@ def _crop_screen(screen_bgr, rect):
     return screen_bgr[top:bottom, left:right], (left, top)
 
 
+def edge_score(a, b):
+    """Cosine similarity of Sobel gradient magnitudes (polarity independent)."""
+    def edges(img):
+        return cv2.magnitude(cv2.Sobel(img, cv2.CV_32F, 1, 0),
+                             cv2.Sobel(img, cv2.CV_32F, 0, 1))
+    x, y = edges(a), edges(b)
+    denom = cv2.norm(x) * cv2.norm(y)
+    return float(np.clip(np.sum(x*y) / denom, 0, 1)) if denom else 0.0
+
+
+def pyramid_factor(short_side, configured):
+    if config.ADAPTIVE_PYRAMID and configured == .5:
+        if short_side >= 128:
+            return .25
+        if short_side < 40:
+            return .75
+    return configured
+
+
+def structure_score(a, b):
+    """Mean local SSIM on aligned grayscale patches."""
+    x, y = a.astype(np.float32), b.astype(np.float32)
+    def blur(z):
+        return cv2.GaussianBlur(z, (11, 11), 1.5)
+    u, v = blur(x), blur(y)
+    variance = blur(x*x + y*y) - u*u - v*v
+    covariance = blur(x*y) - u*v
+    luminance = (2*u*v + 6.5025) / (u*u + v*v + 6.5025)
+    contrast = (2*covariance + 58.5225) / (variance + 58.5225)
+    return float(np.clip(np.mean(luminance * contrast), -1, 1))
+
+
+def distinct_peaks(scores, floor, width, height, limit=32, spatial=None):
+    """Local maxima followed by center-distance suppression for equal boxes."""
+    valid = (scores >= floor) & np.isfinite(scores)
+    maxima = valid & (scores == cv2.dilate(scores, np.ones((3, 3), np.uint8)))
+    indices = np.flatnonzero(maxima)
+    if spatial is not None:
+        axis, direction = spatial
+        coord = indices % scores.shape[1] if axis == 0 else indices // scores.shape[1]
+        order = np.lexsort((-scores.flat[indices], direction * coord))
+        return [(int(i % scores.shape[1]), int(i // scores.shape[1])) for i in indices[order[:limit]]]
+    if len(indices) > 4096:
+        # Bound work on flat score plateaus without losing the strongest peak.
+        values = scores.flat[indices]
+        indices = indices[np.argpartition(-values, 4095)[:4096]]
+        indices.sort()
+    kept = []
+    for i in indices[np.argsort(-scores.flat[indices], kind="stable")]:
+        y, x = divmod(int(i), scores.shape[1])
+        if any(abs(x-a) < width*.5 and abs(y-b) < height*.5 for a, b in kept):
+            continue
+        kept.append((x, y))
+        if len(kept) >= limit:
+            break
+    return kept
+
+
 def _match_one_region(screen_bgr, screen_gray, tpl, name, scales, threshold,
                       offset_x, offset_y, area_filter=None, allow_mask=True,
-                      coord_scale=1.0, primary_scale=1.0):
+                      coord_scale=1.0, primary_scale=1.0, winning_scale=None):
     """在给定区域里匹配单个模板；返回 (native candidates, best_score)。
 
     速度优化：
@@ -321,7 +463,8 @@ def _match_one_region(screen_bgr, screen_gray, tpl, name, scales, threshold,
     """
     bgr, _gray, mask = _split_template(tpl)
     use_mask = bool(mask is not None and allow_mask and getattr(config, "USE_TEMPLATE_MASK", True))
-    passes = [True, False] if use_mask else [False]
+    strict_mask = mask is not None and name.startswith("masked_")
+    passes = [True] if strict_mask else ([True, False] if use_mask else [False])
     candidates = []
     best_val = -1.0
     primary = max(1e-6, float(primary_scale or 1.0))
@@ -329,6 +472,7 @@ def _match_one_region(screen_bgr, screen_gray, tpl, name, scales, threshold,
     early_exit_conf = min(0.99, max(0.93, float(threshold) + 0.12))
 
     for masked in passes:
+        near = None
         for scale in ordered_scales:
             scaled_gray, scaled_mask = _scaled_template(tpl, scale)
             height, width = scaled_gray.shape[:2]
@@ -341,8 +485,53 @@ def _match_one_region(screen_bgr, screen_gray, tpl, name, scales, threshold,
             else:
                 result = cv2.matchTemplate(screen_gray, scaled_gray, cv2.TM_CCOEFF_NORMED)
                 scores = result
-            ys, xs = np.where(scores >= threshold)
-            for y, x in zip(ys, xs):
+            _, peak, _, location = cv2.minMaxLoc(scores)
+            if not candidates:
+                best_val = max(best_val, peak)
+            if (config.FINE_SCALE_SEARCH and len(scales) > 1 and not masked
+                    and mask is None and winning_scale is not None
+                    and max(.45, threshold - .48) <= peak < threshold
+                    and (near is None or peak > near[0])):
+                near = (peak, location, scale, width, height)
+            if peak < threshold or not math.isfinite(peak):
+                continue
+            # Fast path for the usual single winner. If rejected, keep every
+            # alternative in descending score order, breaking ties by row.
+            def ranked_locations():
+                yield location
+                indices = np.flatnonzero(scores >= threshold)
+                for i in indices[np.argsort(-scores.flat[indices], kind="stable")]:
+                    y, x = divmod(int(i), scores.shape[1])
+                    if (x, y) != location:
+                        yield x, y
+
+            review = (mask is None and winning_scale is not None
+                      and (config.STRUCTURE_RERANK or config.EDGE_RERANK or getattr(_miss, "preview", False)))
+            alternatives = []
+            if review and float(scaled_gray.std()) > 0:
+                for px, py in distinct_peaks(scores, threshold, width, height):
+                    cx = int(round((px + offset_x + width / 2) / coord_scale))
+                    cy = int(round((py + offset_y + height / 2) / coord_scale))
+                    if area_filter and not area_filter(cx, cy):
+                        continue
+                    if config.COLOR_CHECK_ENABLED and not _color_check(
+                            bgr, mask, screen_bgr, px, py, width, height):
+                        continue
+                    similarity = structure_score(scaled_gray, screen_gray[py:py+height, px:px+width])
+                    alternatives.append((px, py, cx, cy, float(scores[py, px]), similarity))
+                if alternatives:
+                    recognition_debug.candidates(name, scale, alternatives)
+            if (config.STRUCTURE_RERANK or config.EDGE_RERANK) and len(alternatives) > 1:
+                tied = [p for p in alternatives if p[4] >= alternatives[0][4] - .02]
+                def rank(p):
+                    x, y = p[:2]
+                    score = p[4] + (p[5] if config.STRUCTURE_RERANK else 0)
+                    if config.EDGE_RERANK:
+                        score += edge_score(scaled_gray, screen_gray[y:y+height, x:x+width])
+                    return score
+                location = max(tied, key=rank)[:2]
+
+            for x, y in ranked_locations():
                 conf = float(scores[y, x])
                 center_x = int(round((x + offset_x + width / 2.0) / coord_scale))
                 center_y = int(round((y + offset_y + height / 2.0) / coord_scale))
@@ -352,14 +541,29 @@ def _match_one_region(screen_bgr, screen_gray, tpl, name, scales, threshold,
                     if not _color_check(bgr, mask, screen_bgr, x, y, width, height,
                                         patch_mask=scaled_mask):
                         continue
+                if winning_scale is not None and (not candidates or conf > max(c[1] for c in candidates)):
+                    winning_scale[:] = [scale]
                 candidates.append(((center_x, center_y), conf))
                 best_val = max(best_val, conf)
-            if not candidates:
-                _, max_val, _, _ = cv2.minMaxLoc(scores)
-                best_val = max(best_val, float(max_val))
-            elif max(conf for _, conf in candidates) >= early_exit_conf:
+                break
+            if candidates and max(conf for _, conf in candidates) >= early_exit_conf:
                 # 已命中且足够确信：跳过剩余尺度/第二轮掩膜，直接返回
                 return candidates, best_val
+        if not candidates and near and len(set(scales)) > 1:
+            _, (x, y), scale, w, h = near
+            step = min(abs(v - scale) for v in scales if v != scale)
+            left, top = max(0, x-12), max(0, y-12)
+            box = np.s_[top:y+h+12, left:x+w+12]
+            for delta in (-.2, .2, -.4, .4, -.6, .6, -.8, .8):
+                fine = round(scale + delta * step, 8)
+                if min(scales) <= fine <= max(scales):
+                    found, score = _match_one_region(
+                        screen_bgr[box], screen_gray[box], tpl, name, [fine], threshold,
+                        offset_x+left, offset_y+top, area_filter, coord_scale=coord_scale,
+                        primary_scale=fine, winning_scale=winning_scale)
+                    best_val = max(best_val, score)
+                    if found:
+                        return found, best_val
         if candidates:
             break
     return candidates, best_val
@@ -479,6 +683,51 @@ def _reference_height(templates, native_height):
     return max(1, min(max(set(heights), key=heights.count), native_height))
 
 
+def match_instances(frame, templates, rects, threshold, strategy, stop_flag=None):
+    """Exhaust native screen regions for opt-in spatial selection. No hit history."""
+    results = {}
+    axis = 0 if strategy.endswith(("left", "right")) else 1
+    direction = -1 if strategy.endswith(("right", "bottom")) else 1
+    scales = np.arange(SCALE_RANGE[0], SCALE_RANGE[1]+SCALE_STEP/2, SCALE_STEP) if USE_MULTI_SCALE else [1.]
+    for rect in rects or [(0, 0, frame.shape[1], frame.shape[0])]:
+        crop, (ox, oy) = _crop_screen(frame, rect)
+        if crop is None:
+            continue
+        recognition_debug.region(rect)
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        for name, tpl in templates.items():
+            bgr, _, mask = _split_template(tpl)
+            for scale in scales:
+                if stop_flag is not None and stop_flag.is_set():
+                    raise StopExecution()
+                ref, alpha = _scaled_template(tpl, scale)
+                h, w = ref.shape
+                if h > gray.shape[0] or w > gray.shape[1]:
+                    continue
+                if alpha is not None:
+                    scores = 1 - cv2.matchTemplate(gray, ref, cv2.TM_SQDIFF_NORMED, mask=alpha)
+                elif ref.std() < 1e-6:
+                    scores = 1 - cv2.matchTemplate(gray, ref, cv2.TM_SQDIFF_NORMED)
+                else:
+                    scores = cv2.matchTemplate(gray, ref, cv2.TM_CCOEFF_NORMED)
+                peak = cv2.minMaxLoc(scores)[1]
+                if peak < threshold:
+                    continue
+                peaks = []
+                for x, y in distinct_peaks(scores, threshold, w, h, spatial=(axis, direction)):
+                    if config.COLOR_CHECK_ENABLED and not _color_check(bgr, mask, crop, x, y, w, h, alpha):
+                        continue
+                    center = (round(ox+x+w/2), round(oy+y+h/2))
+                    score = float(scores[y, x])
+                    peaks.append((x, y, *center, score, structure_score(ref, gray[y:y+h, x:x+w])))
+                    old = results.get(name)
+                    if old is None or (direction*center[axis], -score) < (direction*old[0][axis], -old[1]):
+                        results[name] = (center, score)
+                if peaks:
+                    recognition_debug.candidates(name, scale, sorted(peaks, key=lambda p: -p[4]))
+    return {name: results.get(name, (None, -1.0)) for name in templates}
+
+
 def match_all_templates(screen_img, templates, threshold=THRESHOLD,
                         use_multi_scale=USE_MULTI_SCALE,
                         scale_range=SCALE_RANGE,
@@ -495,8 +744,42 @@ def match_all_templates(screen_img, templates, threshold=THRESHOLD,
     - 粗到细：大区域半分辨率粗搜，再回原分辨率精修。
     其余行为与之前一致：上次命中点优先 -> 框选/全屏、多尺度缓存、alpha 掩膜、颜色校验、特征兜底。
     """
+    if stop_flag is not None and stop_flag.is_set():
+        raise StopExecution()
     native_height, native_width = screen_img.shape[:2]
     reference_height = _reference_height(templates, native_height)
+    # Cache only complete misses. A partial rescan never extends the deadline.
+    changed = None
+    deadline = None
+    bounds = tuple(map(int, search_rect)) if search_rect is not None else None
+    sample = screen_img
+    if bounds and len(bounds) == 4 and reference_height == native_height:
+        sample, _ = _crop_screen(screen_img, bounds)
+    preview = getattr(_miss, "preview", False)
+    cacheable = (not preview and config.STATIC_MISS_CACHE and not allow_feature_fallback
+                 and sample is not None and search_center is None and templates
+                 and screen_img.nbytes <= 32 * 1024 * 1024)
+    if cacheable:
+        miss_key = (bounds, config.ADAPTIVE_PYRAMID, config.EDGE_RERANK, config.STRUCTURE_RERANK, config.FINE_SCALE_SEARCH, config.LOCAL_CHANGE_SEARCH, screen_img.shape, screen_img.dtype.str, reference_height,
+               tuple((name, _template_signature(tpl), _LAST_HIT_SCREEN_HEIGHTS.get(name))
+                     for name, tpl in templates.items()),
+               threshold, use_multi_scale, tuple(scale_range) if use_multi_scale else (), scale_step,
+               config.USE_TEMPLATE_MASK, config.COLOR_CHECK_ENABLED, config.COLOR_CHECK_TOLERANCE,
+               config.COLOR_GRID_ENABLED, config.COARSE_TO_FINE, config.COARSE_FACTOR,
+               config.COARSE_MIN_AREA, config.COARSE_MISS_MARGIN, config.PREFERRED_SEARCH_RADIUS)
+        entry = getattr(_miss, "entry", None)
+        if entry and entry[0] == miss_key and time.monotonic() < entry[1]:
+            if np.array_equal(entry[2], sample):
+                recognition_debug.region(bounds, cached=True)
+                return entry[3].copy()
+            if (config.LOCAL_CHANGE_SEARCH and not bounds and native_height == reference_height
+                    and sample.ndim == 3 and sample.shape[2] == 3 and native_width * native_height >= 250000):
+                diff = cv2.absdiff(sample, entry[2])
+                x, y, w, h = cv2.boundingRect(diff.reshape(native_height, -1))
+                left, right = x // 3, (x + w + 2) // 3
+                if (right-left) * h < native_width * native_height * .25:
+                    changed = (left, y, right, y+h)
+                    deadline = entry[1]
     coord_scale = reference_height / float(native_height)
     if abs(coord_scale - 1.0) > 1e-3:
         work_screen = cv2.resize(
@@ -507,7 +790,9 @@ def match_all_templates(screen_img, templates, threshold=THRESHOLD,
     else:
         work_screen = screen_img
     screen_bgr = work_screen
-    screen_gray = cv2.cvtColor(work_screen, cv2.COLOR_BGR2GRAY)
+    # Reuse identical regions within this frame only, bounding memory to one
+    # shared crop per resolution. Local windows usually differ by template.
+    shared = {}
 
     base_scales = ([1.0] if not use_multi_scale else
                    list(np.arange(scale_range[0], scale_range[1] + scale_step / 2.0, scale_step)))
@@ -540,8 +825,7 @@ def match_all_templates(screen_img, templates, threshold=THRESHOLD,
         return (dx * dx + dy * dy) <= radius_sq
 
     explicit_region = (search_rect is not None) or (search_center is not None)
-    norm_width = screen_gray.shape[1]
-    norm_height = screen_gray.shape[0]
+    norm_height, norm_width = work_screen.shape[:2]
 
     for name, tpl in templates.items():
         if stop_flag is not None and stop_flag.is_set():
@@ -553,8 +837,20 @@ def match_all_templates(screen_img, templates, threshold=THRESHOLD,
         scales = [scale * base_scale for scale in base_scales]
 
         radius = int(getattr(config, "PREFERRED_SEARCH_RADIUS", 300))
+        signature = _template_signature(tpl)
+        hint = None if preview else _SEARCH_HINTS.get(name)
+        stable, relative = hint[2:] if hint and hint[:2] == (signature, native_height) else (0, 1.0)
+        primary = base_scale * relative
+        winning = []
         regions = []
-        if explicit_region:
+        if changed:
+            # Any new match has at least one changed pixel inside its footprint.
+            # Pad by a full maximum template, including scale refinement.
+            pad = math.ceil(max(bgr.shape[:2]) * max(scales)) + 2
+            l, t, r, b = changed
+            regions.append(((l-pad, t-pad, r+pad, b+pad), None))
+            recognition_debug.partial_search()
+        elif explicit_region:
             # 手动框选是用户明确指定的小区域：**只搜它**。
             # 这里不再额外搜「上次命中点」窗口：框选命中时它纯属多余，框选未命中时
             # 每个轮询都会多花一次窗口匹配（实测每个 miss 多 0.2~0.3s，几十步就是数秒）；
@@ -571,6 +867,11 @@ def match_all_templates(screen_img, templates, threshold=THRESHOLD,
         else:
             preferred = _get_last_hit(name, tpl)
             if preferred is not None:
+                if stable >= 2 and radius > 40:
+                    small = 40 + math.ceil(max(bgr.shape[:2]) * max(scales) / (2 * coord_scale))
+                    px, py = preferred
+                    regions.append((_scale_rect((px-small, py-small, px+small, py+small),
+                                                coord_scale), None))
                 pad = int(max(radius, 1.0) + max(bgr.shape[:2]) / 2)
                 regions.append((_scale_rect(
                     (preferred[0] - pad, preferred[1] - pad,
@@ -582,28 +883,36 @@ def match_all_templates(screen_img, templates, threshold=THRESHOLD,
         coarse_enabled = bool(getattr(config, "COARSE_TO_FINE", True))
         coarse_min_area = int(getattr(config, "COARSE_MIN_AREA", 900000))
         coarse_factor = float(getattr(config, "COARSE_FACTOR", 0.5) or 0.5)
+        coarse_factor = pyramid_factor(min(bgr.shape[:2]) * base_scale, coarse_factor)
         for region, area_filter in regions:
             crop, (off_x, off_y) = _crop_screen(screen_bgr, region)
             if crop is None:
                 continue
-            crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            recognition_debug.region(tuple(round(v / coord_scale) for v in (
+                off_x, off_y, off_x + crop.shape[1], off_y + crop.shape[0])))
+            key = (off_x, off_y, crop.shape, coarse_factor)
 
-            if (coarse_enabled and 0.3 <= coarse_factor < 1.0
+            if (not preview and not changed and coarse_enabled and min(bgr.shape[:2]) * base_scale >= 24 and 0.25 <= coarse_factor < 1.0
                     and crop.shape[0] * crop.shape[1] >= coarse_min_area):
-                coarse_crop = cv2.resize(crop, None, fx=coarse_factor, fy=coarse_factor,
-                                         interpolation=cv2.INTER_AREA)
-                coarse_gray = cv2.cvtColor(coarse_crop, cv2.COLOR_BGR2GRAY)
+                if shared.get("coarse_key") != key:
+                    coarse_crop = cv2.resize(crop, None, fx=coarse_factor, fy=coarse_factor,
+                                             interpolation=cv2.INTER_AREA)
+                    coarse_gray = cv2.cvtColor(coarse_crop, cv2.COLOR_BGR2GRAY)
+                    shared.update(coarse_key=key, coarse=(coarse_crop, coarse_gray))
+                coarse_crop, coarse_gray = shared["coarse"]
                 coarse_scales = [scale * coarse_factor for scale in scales]
                 coarse_threshold = max(0.5, float(threshold) - 0.05)
                 coarse_found, coarse_score = _match_one_region(
                     coarse_crop, coarse_gray, tpl, name, coarse_scales, coarse_threshold,
                     off_x * coarse_factor, off_y * coarse_factor, area_filter,
                     coord_scale=coord_scale * coarse_factor,
-                    primary_scale=base_scale * coarse_factor,
+                    primary_scale=primary * coarse_factor,
                 )
                 best_val = max(best_val, coarse_score)
                 miss_margin = float(getattr(config, "COARSE_MISS_MARGIN", 0.12))
-                if not coarse_found and coarse_score < float(threshold) - miss_margin:
+                if (not coarse_found and coarse_score < float(threshold) - miss_margin
+                        and not (config.FINE_SCALE_SEARCH and len(scales) > 1
+                                 and coarse_score >= max(.45, threshold - .48))):
                     # 粗搜分数离阈值还很远：目标基本不在，跳过整幅全分辨率扫描
                     continue
                 if coarse_found:
@@ -619,24 +928,27 @@ def match_all_templates(screen_img, templates, threshold=THRESHOLD,
                         found, score = _match_one_region(
                             refine_crop, refine_gray, tpl, name, scales, threshold,
                             refine_x, refine_y, area_filter, coord_scale=coord_scale,
-                            primary_scale=base_scale,
+                            primary_scale=primary, winning_scale=winning,
                         )
                         best_val = max(best_val, score)
                         candidates.extend(found)
                         if candidates:
                             break
 
+            if shared.get("gray_key") != key:
+                shared.update(gray_key=key, gray=cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))
+            crop_gray = shared["gray"]
             found, score = _match_one_region(
                 crop, crop_gray, tpl, name, scales, threshold,
                 off_x, off_y, area_filter, coord_scale=coord_scale,
-                primary_scale=base_scale,
+                primary_scale=primary, winning_scale=winning,
             )
             best_val = max(best_val, score)
             candidates.extend(found)
             if candidates:
                 break
 
-        if not candidates and allow_feature_fallback and getattr(config, "FEATURE_FALLBACK", False):
+        if not candidates and not name.startswith("masked_") and allow_feature_fallback and getattr(config, "FEATURE_FALLBACK", False):
             region = None
             if search_rect is not None:
                 region = (rect_left, rect_top, rect_right, rect_bottom)
@@ -652,8 +964,21 @@ def match_all_templates(screen_img, templates, threshold=THRESHOLD,
         if candidates:
             chosen = _dedupe_candidates(candidates)[0]
             results[name] = (chosen[0], float(chosen[1]))
+            if preview:
+                continue
+            previous = _LAST_HITS.get(name)
+            near = previous and math.dist(previous, chosen[0]) <= 12
+            ratio = winning[0] / base_scale if winning else 1.0
+            _SEARCH_HINTS[name] = (signature, native_height, stable + 1 if near else 1, ratio)
             _record_last_hit(name, tpl, chosen[0], native_height)
         else:
+            if not preview:
+                _SEARCH_HINTS.pop(name, None)
             results[name] = (None, float(best_val))
 
+    if cacheable:
+        if all(center is None for center, _ in results.values()):
+            _miss.entry = (miss_key, deadline or time.monotonic() + 1.0, sample.copy(), results.copy())
+        else:
+            _miss.entry = None
     return results

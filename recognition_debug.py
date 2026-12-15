@@ -23,12 +23,56 @@
 """
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_TRACE = ContextVar("recognition_trace", default=None)
+
+
+@contextmanager
+def measure(mode):
+    details = {"mode": mode, "regions": [], "cache": 0, "calls": 0}
+    token = _TRACE.set(details)
+    start = time.perf_counter()
+    try:
+        yield details
+    finally:
+        details["ms"] = (time.perf_counter() - start) * 1000
+        details["regions"] = tuple(details["regions"])
+        _TRACE.reset(token)
+
+
+def partial_search():
+    details = _TRACE.get()
+    if details is not None:
+        details["partial"] = True
+
+
+def candidates(name, scale, peaks):
+    details = _TRACE.get()
+    if details is None:
+        return
+    groups = details.setdefault("peaks", {})
+    if name not in groups or peaks[0][4] > groups[name][1][0][2]:
+        groups[name] = (float(scale), tuple(p[2:] for p in peaks))
+
+
+def region(rect, cached=False):
+    details = _TRACE.get()
+    if details is not None:
+        details["calls"] += 1
+        details["cache"] += int(cached)
+        box = tuple(rect) if rect is not None else None
+        if box not in details["regions"]:
+            details["regions"].append(box)
+
 
 import cv2
 import numpy as np
 
 _LOCK = threading.Lock()
 _STATE = {
+    "details": None,
     "frame": None,        # 最近一帧 BGR numpy 数组（引用，不拷贝）
     "template": None,     # 本次用于判定的模板名
     "center": None,       # 命中点（画面坐标），未命中为 None
@@ -79,7 +123,7 @@ def decode_frame(frame_jpeg):
 
 
 def record(frame, template=None, center=None, confidence=0.0, threshold=0.0,
-           task="", hit=False, elapsed=0.0, step_number=None):
+           task="", hit=False, elapsed=0.0, step_number=None, details=None):
     """记录一次识别结果（worker 线程调用）。
 
     `step_number` 是列表里的步骤号码（1-based，来自 `_outer_step_number`）；
@@ -88,6 +132,7 @@ def record(frame, template=None, center=None, confidence=0.0, threshold=0.0,
     global _CURRENT_STEP_KEY
     timestamp = time.time()
     entry = {
+        "details": details,
         "step_number": step_number,
         "task": str(task or ""),
         "template": template,
@@ -101,7 +146,7 @@ def record(frame, template=None, center=None, confidence=0.0, threshold=0.0,
     frame_jpeg = _encode_frame(frame) if (_HISTORY_ENABLED and frame is not None) else None
     with _LOCK:
         _STATE.update(
-            frame=frame,
+            details=details, frame=frame,
             template=template,
             center=center,
             confidence=float(confidence or 0.0),
@@ -141,7 +186,7 @@ def clear():
     """清空快照与历史（测试与「清空」按钮用）。"""
     global _CURRENT_STEP_KEY
     with _LOCK:
-        _STATE.update(frame=None, template=None, center=None, confidence=0.0,
+        _STATE.update(details=None, frame=None, template=None, center=None, confidence=0.0,
                       threshold=0.0, task="", hit=False, elapsed=0.0, timestamp=0.0)
         _HISTORY.clear()
         _CURRENT_STEP_KEY = None

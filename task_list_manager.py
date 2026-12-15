@@ -195,6 +195,8 @@ class TaskListMixin:
             detour_status = " · 已启用迂回" if detour_active(task) else ""
             ocr_status = " · 文字识别" if task.get("ocr_enabled") else ""
             item = QTreeWidgetItem([f"{index + 1:02d}. [{step_types.type_label(task_type)}] {description}{ocr_status}{detour_status}"])
+            import workspace_ui
+            workspace_ui.describe_step(self, item, task)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsDragEnabled)
             item.setData(0, Qt.UserRole, str(task.get("id", index)))
             item.setData(0, Qt.UserRole + 1, index)

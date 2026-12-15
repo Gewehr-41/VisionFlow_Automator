@@ -22,6 +22,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -41,12 +42,13 @@ _HISTORY_WIDTH = 250
 class RecognitionDebugWindow(QWidget):
     """最近一次识别可视化面板（只读）。"""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, preview=False):
         # 独立式：Qt.Window；只给 parent 是 QWidget 的话会变成**子控件**（会被嵌在
         # 主界面里画不出来、也没有标题栏、关不掉）——2026-10-26 实测反馈过这个问题。
         super().__init__(parent, Qt.WindowType.Window)
         self.setWindowTitle("识别调试（最近一次识别）")
         self.resize(1160, 720)
+        self.preview = preview
         self._last_timestamp = 0.0
         self._viewing_history = False
 
@@ -73,7 +75,13 @@ class RecognitionDebugWindow(QWidget):
         self.back_to_live_button = QPushButton("回到最新")
         self.back_to_live_button.clicked.connect(self._on_back_to_live)
         history_column.addWidget(self.back_to_live_button)
-        body.addLayout(history_column)
+        if preview:
+            for i in range(history_column.count()):
+                widget = history_column.itemAt(i).widget()
+                if widget is not None:
+                    widget.hide()
+        else:
+            body.addLayout(history_column)
 
         # ---------- 右侧：实时/历史画面 ----------
         preview_column = QVBoxLayout()
@@ -84,9 +92,25 @@ class RecognitionDebugWindow(QWidget):
         self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         preview_column.addWidget(self.info_label)
 
+        self.trial_score = None
+        trial = QHBoxLayout()
+        trial.addWidget(QLabel("试算阈值"))
+        self.trial = QDoubleSpinBox()
+        self.trial.setRange(0, 1)
+        self.trial.setDecimals(3)
+        self.trial.setSingleStep(.01)
+        self.trial.valueChanged.connect(self._compare)
+        trial.addWidget(self.trial)
+        self.comparison = QLabel()
+        trial.addWidget(self.comparison, 1)
+        trial.addWidget(QLabel("仅比较分数，不改步骤"))
+        preview_column.addLayout(trial)
         self.image_label = QLabel()
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_label.setMinimumHeight(360)
+        from PySide6.QtWidgets import QSizePolicy
+        self.image_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.image_label.setMinimumHeight(160)
+        self._source_pixmap = None
         self.image_label.setStyleSheet("background:#0f172a; color:#94a3b8;")
         preview_column.addWidget(self.image_label, 1)
 
@@ -99,19 +123,28 @@ class RecognitionDebugWindow(QWidget):
         self.clear_button = QPushButton("清空")
         self.clear_button.clicked.connect(self._on_clear_clicked)
         row.addWidget(self.clear_button)
-        # 多一个「关闭」按钮：有些系统上 X 已经能关，但远程桌面/嵌入式场景下不明显，
-        # 统一给一个显式入口，避免使用者反馈"关不掉"。
+        # 多一个「关闭」按钮：有些系统上 X 已经能关，但远程桌面/嵌入式场景下不明显。
         self.close_button = QPushButton("关闭")
         self.close_button.clicked.connect(self.close)
-        row.addWidget(self.close_button)
-        row.addStretch(1)
-        hint = QLabel("画面来自最近一次识别；红色方框=命中位置")
-        row.addWidget(hint)
-        preview_column.addLayout(row)
+        hint = QLabel("青框为搜索范围，红框为命中位置")
+        if preview:
+            self.preview_actions = QHBoxLayout()
+            self.preview_actions.addStretch(1)
+            self.close_button.setMinimumWidth(120)
+            self.preview_actions.addWidget(self.close_button)
+            self.preview_hint = hint
+            preview_column.addWidget(hint, 0, Qt.AlignmentFlag.AlignRight)
+            preview_column.addLayout(self.preview_actions)
+        else:
+            row.addWidget(self.close_button)
+            row.addStretch(1)
+            row.addWidget(hint)
+            preview_column.addLayout(row)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._auto_refresh)
-        self._timer.start(400)
+        if not preview:
+            self._timer.start(400)
 
         self._refresh_history_list()
         self._render(recognition_debug.snapshot())
@@ -189,7 +222,7 @@ class RecognitionDebugWindow(QWidget):
                 self.history_list.setCurrentRow(len(entries) - 1)
         finally:
             self.history_list.blockSignals(False)
-        self.history_hint.setVisible(not entries)
+        self.history_hint.setVisible(not self.preview and not entries)
         self.back_to_live_button.setEnabled(self._viewing_history)
 
     def _on_history_item_clicked(self, item):
@@ -230,8 +263,28 @@ class RecognitionDebugWindow(QWidget):
                       f"（阈值 {state['threshold']:.2f}）")
             position = "命中坐标：—"
         text = (f"步骤：{state['task']}\n"
-                f"{result}，耗时 {state['elapsed']:.1f} 秒\n"
+                f"{result}，步骤累计 {state['elapsed']:.1f} 秒\n"
                 f"{position}")
+        details = state.get("details")
+        if details:
+            regions = details["regions"]
+            label = "未搜索"
+            if regions:
+                rect = regions[-1]
+                label = "全图" if rect is None else f"{rect[0]},{rect[1]} → {rect[2]},{rect[3]}"
+            text += (f"    {details['mode']}识别 {details['ms']:.2f} ms"
+                     f"    缓存复用 {details['cache']} 次    最后范围 {label}")
+            if details.get("partial"):
+                text += "    局部变化复查"
+            group = details.get("peaks", {}).get(state["template"])
+            if group:
+                scale, peaks = group
+                text += f"\n局部候选 {len(peaks)} 个    尺度 {scale:.2f}    前三项（匹配 / SSIM）  "
+                text += "    ".join(f"{score:.3f} / {ssim:.3f}" for _, _, score, ssim in peaks[:3])
+            if not state["hit"]:
+                score = details.get("score")
+                prefix = f"候选分 {score:.3f}    " if score is not None else ""
+                text += "\n" + prefix + details.get("reason", "")
         if historical:
             text = ("【历史画面】\n" + text +
                     "\n（点「回到最新」可恢复实时预览）")
@@ -239,7 +292,7 @@ class RecognitionDebugWindow(QWidget):
 
     def _image_with_marker(self, state):
         pixmap = _frame_to_pixmap(state["frame"], max_width=_PREVIEW_MAX_WIDTH)
-        if pixmap is None or not state["hit"] or state["center"] is None:
+        if pixmap is None:
             return pixmap
         frame = state["frame"]
         frame_height, frame_width = frame.shape[:2]
@@ -247,12 +300,25 @@ class RecognitionDebugWindow(QWidget):
             return pixmap
         scale_x = pixmap.width() / float(frame_width)
         scale_y = pixmap.height() / float(frame_height)
-        center_x, center_y = state["center"]
-        marker_x = center_x * scale_x
-        marker_y = center_y * scale_y
         painter = QPainter(pixmap)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(QPen(QColor("#06b6d4"), 2))
+            for rect in (state.get("details") or {}).get("regions", ()):
+                x, y, r, b = rect or (0, 0, frame_width, frame_height)
+                painter.drawRect(QRectF(x * scale_x, y * scale_y,
+                                        (r-x) * scale_x, (b-y) * scale_y))
+            group = (state.get("details") or {}).get("peaks", {}).get(state["template"])
+            if group:
+                painter.setPen(QPen(QColor("#f59e0b"), 2))
+                for i, (x, y, _, _) in enumerate(group[1], 1):
+                    painter.drawEllipse(QRectF(x*scale_x-7, y*scale_y-7, 14, 14))
+                    painter.drawText(int(x*scale_x+9), int(y*scale_y-8), str(i))
+            if not state["hit"] or state["center"] is None:
+                return pixmap
+            center_x, center_y = state["center"]
+            marker_x = center_x * scale_x
+            marker_y = center_y * scale_y
             painter.setPen(QPen(QColor("#ef4444"), 2))
             half = 16
             painter.drawRect(QRectF(marker_x - half, marker_y - half, half * 2, half * 2))
@@ -262,21 +328,51 @@ class RecognitionDebugWindow(QWidget):
             painter.end()
         return pixmap
 
+    def _compare(self):
+        if self.trial_score is None:
+            self.comparison.setText("暂无可比较的分数")
+            return
+        delta = self.trial_score - self.trial.value()
+        self.comparison.setText(f"分差 {delta:+.3f}    " +
+                                ("达到分数要求" if delta >= 0 else "低于试算阈值"))
+
     def _render(self, state, historical=False):
+        self.trial_score = (state.get("details") or {}).get(
+            "score", state["confidence"] if state["hit"] else None)
+        self.trial.setEnabled(self.trial_score is not None)
+        self.trial.setValue(state["threshold"])
+        self._compare()
         self.info_label.setText(self._info_text(state, historical=historical))
         pixmap = self._image_with_marker(state)
+        self._source_pixmap = pixmap
         if pixmap is None:
             self.image_label.setPixmap(_empty_pixmap())
             self.image_label.setText("（暂无画面）" if not historical else "（历史画面不可用）")
         else:
             self.image_label.setText("")
-            self.image_label.setPixmap(pixmap)
+            self._fit_preview()
+
+    def _fit_preview(self):
+        source = self._source_pixmap
+        if source is not None:
+            self.image_label.setPixmap(source.scaled(
+                self.image_label.size().boundedTo(source.size()),
+                Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_preview()
 
     # ---------- 窗口生命周期 ----------
 
     def showEvent(self, event):
         """重新打开时恢复自动刷新，并开始记录执行步骤历史。"""
         super().showEvent(event)
+        from workspace_ui import fit_desktop
+        fit_desktop(self)
+        self._fit_preview()
+        if self.preview:
+            return
         if not self._timer.isActive():
             self._timer.start(400)
         recognition_debug.set_history_enabled(True)
@@ -285,7 +381,8 @@ class RecognitionDebugWindow(QWidget):
 
     def closeEvent(self, event):
         self._timer.stop()
-        recognition_debug.set_history_enabled(False)
+        if not self.preview:
+            recognition_debug.set_history_enabled(False)
         super().closeEvent(event)
 
 

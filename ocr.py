@@ -19,9 +19,15 @@
 `Windows.Media.Ocr` 体积更小、系统里已有 zh-cn 语言包（实测 `C:\\Windows\\OCR\\zh-cn`），
 但要依赖 `winrt-*` 绑定且 PyInstaller 打包这些 WinRT 组件比较麻烦；先留作后续可插拔后端。
 """
+import hashlib
+import operator
+import re
+from decimal import Decimal
+
 import cv2
 import numpy as np
 
+import recognition_debug
 import config
 
 BACKEND_NAME = "rapidocr"
@@ -95,13 +101,8 @@ def _crop(image_bgr, rect):
 
 
 def _image_signature(image_bgr):
-    """图像快速指纹：缩成 32x32 灰度后取字节（约 1ms），用于复用同一画面的 OCR 结果。"""
-    try:
-        gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY) if image_bgr.ndim == 3 else image_bgr
-        small = cv2.resize(gray, (32, 32), interpolation=cv2.INTER_AREA)
-        return (image_bgr.shape, small.tobytes())
-    except cv2.error:
-        return None
+    pixels = np.ascontiguousarray(image_bgr)
+    return pixels.shape, pixels.dtype.str, hashlib.blake2b(pixels, digest_size=16).digest()
 
 
 def _blocks_from_text_rec(texts, offset, scale, target_bgr):
@@ -142,9 +143,14 @@ def recognize(image_bgr, rect=None):
 
     signature = _image_signature(target) if getattr(config, "OCR_CACHE", True) else None
     if signature is not None:
-        cache_key = (signature, offset)
+        cache_key = (signature, offset, config.OCR_FAST_LINE, config.OCR_FAST_LINE_MAX_HEIGHT,
+                     config.OCR_FAST_LINE_MIN_ASPECT, config.OCR_MAX_WIDTH, config.OCR_PREPROCESS,
+                     config.OCR_RETRY_LINE, config.OCR_MIN_CONFIDENCE)
         if cache_key == _LAST_RESULT_KEY:
+            recognition_debug.region(rect, cached=True)
             return list(_LAST_RESULT_BLOCKS or [])
+
+    recognition_debug.region(rect)
 
     height, width = target.shape[:2]
     # 单行小 ROI：跳过检测模型，直接 rec
@@ -157,8 +163,20 @@ def recognize(image_bgr, rect=None):
             texts = None
         if texts:
             blocks = _blocks_from_text_rec(texts, offset, 1.0, target)
+            if config.OCR_RETRY_LINE and not any(
+                    b.text.strip() and b.score >= config.OCR_MIN_CONFIDENCE for b in blocks):
+                gray = cv2.cvtColor(target, cv2.COLOR_BGR2GRAY) if target.ndim == 3 else target
+                enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 2)).apply(gray)
+                try:
+                    retry, _ = _get_engine().text_rec([cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR)])
+                except Exception:
+                    retry = None
+                alternatives = _blocks_from_text_rec(retry, offset, 1.0, target)
+                if max((b.score for b in alternatives if b.text.strip()), default=-1) > max(
+                        (b.score for b in blocks if b.text.strip()), default=-1):
+                    blocks = alternatives
             if signature is not None:
-                _LAST_RESULT_KEY = (signature, offset)
+                _LAST_RESULT_KEY = cache_key
                 _LAST_RESULT_BLOCKS = blocks
             return blocks
 
@@ -196,6 +214,38 @@ def recognize(image_bgr, rect=None):
         center_y = sum(point[1] for point in points) / len(points) / scale + offset[1]
         blocks.append(TextBlock(text, score, (int(round(center_x)), int(round(center_y))), points))
     if signature is not None:
-        _LAST_RESULT_KEY = (signature, offset)
+        _LAST_RESULT_KEY = cache_key
         _LAST_RESULT_BLOCKS = blocks
     return blocks
+
+
+_NUMBER = r"[+-]?[0-9]+(?:\.[0-9]+)?"
+_OPS = {"=": operator.eq, "==": operator.eq, ">": operator.gt, "<": operator.lt,
+        ">=": operator.ge, "<=": operator.le, "!=": operator.ne}
+
+
+def number_rule(pattern):
+    return re.fullmatch(r"(>=|<=|==|!=|>|<|=)?\s*(" + _NUMBER + ")", str(pattern).strip())
+
+
+def number_matches(text, pattern):
+    rule = number_rule(pattern)
+    value = str(text).strip()
+    if not rule or not re.fullmatch(_NUMBER, value):
+        return False
+    return _OPS[rule[1] or "="](Decimal(value), Decimal(rule[2]))
+
+
+def recognize_numbers(image, rect=None):
+    blocks = recognize(image, rect)
+    if any(re.fullmatch(_NUMBER, b.text.strip()) for b in blocks):
+        return blocks
+    if rect is None:
+        return blocks
+    crop, (x, y) = _crop(image, rect)
+    if crop is None or crop.shape[0] > 160:
+        return blocks
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    retry = recognize(cv2.cvtColor(binary, cv2.COLOR_GRAY2BGR))
+    return [TextBlock(b.text, b.score, (b.center[0]+x, b.center[1]+y)) for b in retry]

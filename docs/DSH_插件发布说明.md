@@ -65,4 +65,6 @@ npm pack
 
 已发布的 1.0.0 tarball 与 `/dist/gewehr-41-visionflow-dsh-1.0.0.tgz` 的 SHA256 一致。npm 不允许覆盖已发布版本；后续若修改包内容，必须先更新 `package.json` 版本号再执行 `npm publish --access public`。
 
-GitHub 上的插件预发布（`dsh-v1.0.0`）和同名 tag 已按要求下架；当前插件只通过 npm 和本地 tarball 分发。
+GitHub 主仓库上的插件预发布（`dsh-v1.0.0`）和同名 tag 已下架。插件已迁移到独立仓库：
+<https://github.com/Gewehr-41/visionflow-dsh>，并在该仓库发布 `v1.0.0`；
+当前同时提供 npm 和独立仓库 GitHub Release 两种渠道。

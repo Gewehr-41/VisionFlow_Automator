@@ -72,6 +72,13 @@ Do not edit `saved_*.json`, `icons/`, or the running GUI's files directly.
    `vf_extract_template` with the rectangle in target-window original pixels.
    Its returned `click_offset` is the crop center to actual click point;
    preserve it. Each action gets its own selection.
+   Recognition is the default and expected choice even when coordinate clicks
+   would be faster to create. Timing, animations and loading differences are
+   exactly why coordinate clicks are unreliable. Only use a coordinate click
+   when no stable visual target exists or the user explicitly accepted that
+   specific risk; never silently downgrade a whole navigation flow to
+   coordinates for speed. If a recorded click cannot be safely templated yet,
+   mark it pending/re-record instead of calling it done.
 3. Coordinate clicks are explicit opt-in only. Key combinations that cannot be
    reproduced from recorded key data must be marked pending, never guessed.
 4. Use `vf_test_recognition` on both a success frame and a no-target frame
@@ -79,6 +86,10 @@ Do not edit `saved_*.json`, `icons/`, or the running GUI's files directly.
    waiting for the next screen feature rather than long blind sleeps.
 5. Build only finite loops when the repeated segment's start/end state and
    exit condition are explicit. Never create an unbounded replay loop.
+6. Before reporting a finished preset, count coordinate steps. If any remain,
+   explain the reason and risk, or continue converting them to recognition
+   where a stable target exists. For completion/loading waits, prefer a
+   recognition wait (click disabled) over a long fixed delay.
 
 ## State branches, loops and exception paths
 

@@ -214,3 +214,10 @@ DSH：0.3.0-rc.2（desktop profile）
 - 真实 DSH 调用还验证了 `vf_list_templates`（120 个模板）、`vf_select_preset custom` 和 `vf_repair_context custom`（返回现场截图与蓝图）；没有用 `vf_click`/`vf_key` 对真实游戏做改变进度的操作。
 - 注意：实际游戏输入需要用户明确授权、目标窗口在前台、确认坐标与资源后果；任何错误或异常都应先停止，不要为了测试重复操作。
 - 真实失败闭环验证：临时预设 `DSH自动修复自检_1` 只含一个必选识别步骤（模板 `auto`、超时 0.4 秒）；在测试窗运行后 `vf_wait_run` 返回 `execution_states.fail_step=timeout`、`needs_repair=true`、`repair_context_ready=true`，且没有弹出阻塞对话框；紧接着 `vf_repair_context` 返回失败截图、失败步骤、日志和完整蓝图。随后用 `vf_delete_preset` 删除临时预设，恢复为 `custom`。
+
+## 12. 扩编实练第7关识别优先修正
+
+- 实际通关 ST-07（模拟关卡VII）后，曾用录制动作整理出 `少女前线2扩编实练第7关`；初版前 9 步为坐标点击。
+- 按“以后尽可能使用模板识别”的要求，重新从原录制的 9 个动作帧提取模板（模板 35～43），并逐一用对应 before 帧做正样本验证，9 个得分均为 1.0；保留模板 34 作为“任务完成/确认”的等待与点击识别。
+- 最终预设共 11 步：步骤 1～9 全部为 `normal` 识别点击；步骤 10 为 `click=false` 的识别等待（最长 180 秒）；步骤 11 为识别点击确认。`vf_commit_blueprint` 返回 `risks=[]`，当前 revision 为 `8d857bc95bc20a75`。
+- 规则已写入 Skill 和 AI 录制指南：识别优先，不得因为坐标点击更快而把整条导航流程降级为坐标；最终报告必须列出剩余坐标步骤数量与原因。没有为了验证再次运行该预设。

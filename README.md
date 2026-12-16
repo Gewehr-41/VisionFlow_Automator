@@ -201,6 +201,8 @@ Release 上传两个 zip 后：
 VisionFlow 可以通过 DeepSeek Harness 插件由 AI 探索游戏、录制动作并制作预设。
 插件独立发布为 **`@gewehr-41/visionflow-dsh`**，许可证为 MIT。
 
+npm 包：<https://www.npmjs.com/package/@gewehr-41/visionflow-dsh>（当前版本 1.0.0）。
+
 要求：
 
 - Windows，DSH 0.3.x；

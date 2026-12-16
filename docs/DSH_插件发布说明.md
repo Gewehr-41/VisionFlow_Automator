@@ -59,10 +59,9 @@ npm pack
 
 ## 当前发布状态
 
-npm 访问暂时受限期间，已创建 GitHub 预发布（避免影响 VisionFlow 主程序的 latest release 更新检查）：
-<https://github.com/Gewehr-41/VisionFlow_Automator/releases/tag/dsh-v1.0.0>。
-附件包含 `/dist/gewehr-41-visionflow-dsh-1.0.0.tgz` 和指南 Markdown。
 已通过 npm CLI 发布 `@gewehr-41/visionflow-dsh@1.0.0`：
 <https://www.npmjs.com/package/@gewehr-41/visionflow-dsh>。
 
 已发布的 1.0.0 tarball 与 `/dist/gewehr-41-visionflow-dsh-1.0.0.tgz` 的 SHA256 一致。npm 不允许覆盖已发布版本；后续若修改包内容，必须先更新 `package.json` 版本号再执行 `npm publish --access public`。
+
+GitHub 上的插件预发布（`dsh-v1.0.0`）和同名 tag 已按要求下架；当前插件只通过 npm 和本地 tarball 分发。

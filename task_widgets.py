@@ -257,7 +257,8 @@ class TaskWorker(QObject):
     completed = Signal(str)
     finished = Signal()
 
-    def __init__(self, tasks, loop, stop_event, pause_event, single_step_event, start_node_id, fallback_steps=None):
+    def __init__(self, tasks, loop, stop_event, pause_event, single_step_event, start_node_id,
+                 fallback_steps=None, breakpoint_ids=None):
         super().__init__()
         self.tasks = tasks
         self.loop = loop
@@ -266,6 +267,7 @@ class TaskWorker(QObject):
         self.single_step_event = single_step_event
         self.start_node_id = start_node_id
         self.fallback_steps = fallback_steps or []
+        self.breakpoint_ids = breakpoint_ids
 
     @Slot()
     def run(self):
@@ -282,6 +284,7 @@ class TaskWorker(QObject):
                 start_node_id=self.start_node_id,
                 completion_callback=self.completed.emit,
                 fallback_steps=self.fallback_steps,
+                breakpoint_ids=self.breakpoint_ids,
             )
         except Exception as exc:
             # 保留完整堆栈，便于定位真实出错位置（此前只记录异常消息，排障困难）。

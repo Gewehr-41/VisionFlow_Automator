@@ -113,8 +113,9 @@ DSH：0.3.0-rc.2（desktop profile）
 
 - `python -m unittest tests.test_dsh_agent_bridge`：6 个测试通过（模板裁剪/离线识别、草稿提交/幂等、revision 过期、取消零写入、保存失败回滚、命名预设插入）。
 - `python -m unittest tests.test_dsh_blueprint`：6 个测试通过（条件/循环连接转换、缺失分支与非法循环校验、未知目标拒绝、旧 revision 拒绝、坐标风险、已有预设编辑）。
+- `python -m unittest tests.test_dsh_run_control`：1 个测试通过（步骤执行前断点暂停、继续后完成）。
 - `python -m unittest tests.test_agent_tools tests.test_recorder_features -v`（隔离 `VF_DATA_DIR`）：27 个测试通过。
-- `python -m unittest discover -s tests -p 'test_*.py'`：1115 个测试全部通过（249 秒）。
+- `python -m unittest discover -s tests -p 'test_*.py'`：1116 个测试全部通过（287 秒）。
 - 新增测试中通过给 `save_presets/save_tasks` 打桩和隔离图标目录，确认测试期间真实 `saved_presets.json`、`saved_tasks.json` 哈希不变。
 
 ## 5. 数据说明（需留意）
@@ -186,6 +187,14 @@ DSH：0.3.0-rc.2（desktop profile）
 
 当前边界：
 
-- 实现了蓝图节点/连线/布局的读取、预览和原子提交；没有实现运行中断点与“暂停并保存现场”。
-- 失败后交给 DSH 重新分析并生成修复草稿仍未接通；目前需要 DSH 读取蓝图、重新预览并提交。
+- 实现了蓝图节点/连线/布局的读取、预览和原子提交。
+- 运行断点、暂停/继续和 `vf_get_scene`（目标窗口截图 + 当前/失败步骤 + 日志尾部）已实现；自动生成修复草稿仍未接通，需要 DSH 读取现场后主动分析并重新预览。
 - 服务层与适配器测试已覆盖预览/提交；真实 DSH 会话中重启 VisionFlow 并重新加载 MCP 后，`vf_get_blueprint` 成功读取 `少女前线2首领挑战自律`（6 节点、0 条显式连接，线性步骤使用隐式顺序），`vf_preview_blueprint` 成功预览条件/循环示例蓝图（`committable=true`、无错误/警告）。该示例只预览，没有提交测试预设；提交路径由单元测试覆盖。
+
+## 10. 运行断点、暂停与现场捕获
+
+- `vf_run_script` 新增可选 `breakpoint_step_ids`。在 VisionFlow 执行到这些步骤前，脚本通过现有 `pause_event` 暂停；`vf_resume_script` 继续，`vf_stop_script` 仍可独立停止。
+- `vf_pause_script` / `vf_resume_script` 控制当前运行；`vf_status` 返回 `paused` 和剩余断点。
+- `vf_get_scene` 返回当前/失败步骤、`execution_states`、失败提示、最近 80 行日志和目标窗口截图（仅目标窗口，不抓整个桌面），用于 DSH 重新分析。
+- 核心执行队列的断点测试 `tests.test_dsh_run_control` 已通过：在第二步前暂停，继续后完成；其他桥接/蓝图测试通过。
+- 断点只支持“步骤执行前暂停”，不是单步内部调试；自动生成修复草稿仍未实现，仍需 DSH 主动读取现场、分析、重新预览和提交。

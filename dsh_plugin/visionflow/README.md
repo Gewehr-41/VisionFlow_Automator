@@ -24,6 +24,10 @@ Automator instance on the same Windows machine.
   timeout jumps. Edits are validated (missing templates, non-positive loop
   counts, bad targets, missing branches warnings) and committed atomically
   with revision and idempotency checks.
+- Run control includes `vf_pause_script`, `vf_resume_script` and
+  `vf_run_script` breakpoints. `vf_get_scene` captures the current target
+  window plus failed/current step, execution states and a bounded log tail for
+  DSH analysis.
 - The `visionflow-script-builder` skill with operating rules for recording,
   template selection, confirmation, commit and replay.
 - A local filesystem skill provider (custom root only) for that skill.

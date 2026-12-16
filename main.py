@@ -1435,7 +1435,7 @@ def execute_task(task, stop_flag=None, log_callback=None, allow_detour=True, fal
             return False
 
 
-def run_task_queue(tasks, loop=False, stop_flag=None, log_callback=None, execution_callback=None, execution_result_callback=None, pause_flag=None, single_step_flag=None, start_node_id=None, completion_callback=None, message_callback=None, fallback_steps=None):
+def run_task_queue(tasks, loop=False, stop_flag=None, log_callback=None, execution_callback=None, execution_result_callback=None, pause_flag=None, single_step_flag=None, start_node_id=None, completion_callback=None, message_callback=None, fallback_steps=None, breakpoint_ids=None):
     """按顺序执行任务列表。
 
     message_callback: 可选的成功提示回调（无参数）。GUI 调用方应传入它，
@@ -1500,6 +1500,14 @@ def run_task_queue(tasks, loop=False, stop_flag=None, log_callback=None, executi
 
                 task = tasks[index]
                 task.setdefault("id", str(uuid.uuid4()))
+                if breakpoint_ids is not None and str(task.get("id")) in breakpoint_ids:
+                    breakpoint_ids.discard(str(task.get("id")))
+                    if pause_flag is not None:
+                        pause_flag.set()
+                        log(f"命中断点：步骤 {index + 1} · "
+                            f"{task.get('description', task.get('template', '未命名步骤'))}，已暂停。",
+                            log_callback)
+                        continue
                 if graph_mode:
                     log(f"蓝图节点：步骤 {index + 1} · {task.get('description', task.get('template', '未命名步骤'))}", log_callback)
                 if execution_callback:

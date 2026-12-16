@@ -179,7 +179,10 @@ class ExecutionControlMixin:
         # 脚本真正开始执行：先最小化主窗口，避免挡住目标窗口
         self._minimize_for_run()
         self.worker_thread = QThread(self)
-        self.worker = TaskWorker(tasks, self.loop_checkbox.isChecked(), self.stop_event, self.pause_event, self.single_step_event, start_node_id, self._fallback_steps_for_mode())
+        self.worker = TaskWorker(
+            tasks, self.loop_checkbox.isChecked(), self.stop_event, self.pause_event,
+            self.single_step_event, start_node_id, self._fallback_steps_for_mode())
+        self.worker.breakpoint_ids = getattr(self, "_vf_breakpoint_ids", None)
         self.worker.moveToThread(self.worker_thread)
         self.worker_thread.started.connect(self.worker.run)
         self.worker.log.connect(self.append_log)

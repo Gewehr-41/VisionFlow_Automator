@@ -63,6 +63,7 @@ class AgentService:
         self._synthetic = []
         self._hints = []
         self._action_cache = {}
+        self._last_run_target = None
 
     # ------------------------------------------------------------------
     # Basics
@@ -94,7 +95,8 @@ class AgentService:
             "vf_commit_steps": ("commit_steps", lambda p: self.commit_steps(
                 p.get("draft_id"), p.get("expected_revision"), p.get("request_id"))),
             "vf_run_script": ("run_script", lambda p: self.run_script(
-                p.get("preset"), p.get("window_id"), bool(p.get("loop", False)))),
+                p.get("preset"), p.get("window_id"), bool(p.get("loop", False)),
+                p.get("breakpoint_step_ids"))),
             "vf_status": ("status", lambda p: self.status(p.get("run_id"))),
             "vf_stop_script": ("stop_script", lambda p: self.stop_script(p.get("run_id"))),
             "vf_prepare_action": ("prepare_action", lambda p: self.prepare_action(
@@ -111,6 +113,9 @@ class AgentService:
                 p.get("group_metadata"))),
             "vf_commit_blueprint": ("commit_blueprint", lambda p: self.commit_blueprint(
                 p.get("draft_id"), p.get("expected_revision"), p.get("request_id"))),
+            "vf_pause_script": ("pause_script", lambda p: self.pause_script()),
+            "vf_resume_script": ("resume_script", lambda p: self.resume_script()),
+            "vf_get_scene": ("get_scene", lambda p: self.get_scene()),
         }
         if method not in table:
             return {"ok": False, "error": f"未开放的工具：{method}"}
@@ -129,6 +134,7 @@ class AgentService:
                 "project_state", "windows", "recording", "action_image",
                 "template", "recognition_test", "preview_commit",
                 "run_status_stop", "action_fallback", "blueprint_branches",
+                "pause_resume", "breakpoints", "scene_capture",
             ],
             "recording": self.current_recording,
         }
@@ -1117,7 +1123,7 @@ class AgentService:
     def _current_run_id(self):
         return getattr(self.window, "_vf_run_id", None)
 
-    def run_script(self, preset=None, window_id=None, loop=False):
+    def run_script(self, preset=None, window_id=None, loop=False, breakpoints=None):
         if self._is_running():
             return {"ok": False, "error": "脚本已经在运行。", "run_id": self._current_run_id()}
         if getattr(self.window, "_editor_dirty", False):
@@ -1142,6 +1148,10 @@ class AgentService:
             self.window.loop_checkbox.setChecked(bool(loop))
         run_id = "run_" + uuid.uuid4().hex[:12]
         self.window._vf_run_id = run_id
+        self.window._vf_breakpoint_ids = {str(item) for item in (breakpoints or []) if item}
+        target_title = window_title or str(self.window.window_combo.currentText() or "").strip()
+        self._last_run_target = (
+            {"window_id": window_id, "title": target_title} if target_title else None)
         try:
             self.window.start_script()
             QApplication.processEvents()
@@ -1150,7 +1160,8 @@ class AgentService:
         if not self._is_running():
             return {"ok": False, "error": "脚本未启动（可能被预检阻止，请查看主界面日志）。"}
         return {"ok": True, "run_id": run_id, "preset": target_preset,
-                "window_id": window_id, "window_title": window_title}
+                "window_id": window_id, "window_title": window_title,
+                "breakpoints": sorted(self.window._vf_breakpoint_ids)}
 
     def status(self, run_id=None):
         worker_thread = getattr(self.window, "worker_thread", None)
@@ -1159,7 +1170,9 @@ class AgentService:
         tasks = TASKS
         state = getattr(self.window, "execution_states", {})
         stop_event = getattr(self.window, "stop_event", None)
+        pause_event = getattr(self.window, "pause_event", None)
         stop_requested = bool(stop_event is not None and stop_event.is_set())
+        paused = bool(running and pause_event is not None and pause_event.is_set())
         if running:
             ended_reason = ""
         elif stop_requested:
@@ -1170,8 +1183,10 @@ class AgentService:
             "ok": True,
             "run_id": run_id or self._current_run_id(),
             "running": running,
+            "paused": paused,
             "ended_reason": ended_reason,
             "stop_requested": stop_requested,
+            "breakpoints": sorted(getattr(self.window, "_vf_breakpoint_ids", set()) or []),
             "preset": self._current_preset(),
             "current_step_index": current_index,
             "current_step_index1": current_index + 1 if current_index >= 0 else None,
@@ -1189,6 +1204,122 @@ class AgentService:
         except Exception as exc:
             return {"ok": False, "error": f"停止失败：{exc}"}
         return {"ok": True, "stopped": True, "run_id": run_id or self._current_run_id()}
+
+    def pause_script(self):
+        if not self._is_running():
+            return {"ok": False, "error": "当前没有运行中的脚本。"}
+        pause_event = getattr(self.window, "pause_event", None)
+        if pause_event is None:
+            return {"ok": False, "error": "当前 VisionFlow 实例不支持暂停。"}
+        pause_event.set()
+        try:
+            if hasattr(self.window, "pause_button"):
+                self.window.pause_button.setText("继续")
+            if hasattr(self.window, "_set_status"):
+                self.window._set_status("paused")
+        except Exception:
+            pass
+        return {"ok": True, "paused": True, "run_id": self._current_run_id()}
+
+    def resume_script(self):
+        if not self._is_running():
+            return {"ok": False, "error": "当前没有运行中的脚本。"}
+        pause_event = getattr(self.window, "pause_event", None)
+        if pause_event is None:
+            return {"ok": False, "error": "当前 VisionFlow 实例不支持继续。"}
+        pause_event.clear()
+        try:
+            if hasattr(self.window, "pause_button"):
+                self.window.pause_button.setText("暂停")
+            if hasattr(self.window, "_set_status"):
+                self.window._set_status("running")
+        except Exception:
+            pass
+        return {"ok": True, "paused": False, "run_id": self._current_run_id()}
+
+    def _scene_target_window(self):
+        target = self._last_run_target or {}
+        title = str(target.get("title") or self.window.window_combo.currentText() or "").strip()
+        if target.get("window_id"):
+            window = self._find_window(target.get("window_id"))
+            if window is not None:
+                return window
+        if title:
+            matches = [w for w in gw.getAllWindows()
+                       if str(getattr(w, "title", "") or "").strip() == title]
+            if matches:
+                return matches[0]
+        return None
+
+    def get_scene(self):
+        worker_thread = getattr(self.window, "worker_thread", None)
+        running = self._is_running()
+        pause_event = getattr(self.window, "pause_event", None)
+        paused = bool(running and pause_event is not None and pause_event.is_set())
+        states = copy.deepcopy(getattr(self.window, "execution_states", {}))
+        failed = []
+        for task_id, state in states.items():
+            if str(state) in ("failed", "error", "timeout"):
+                task = next((item for item in TASKS if str(item.get("id")) == str(task_id)), None)
+                failed.append({
+                    "step_id": str(task_id),
+                    "description": (task or {}).get("description", ""),
+                    "state": str(state),
+                })
+        failure_link = getattr(self.window, "failure_link", None)
+        failure_text = ""
+        try:
+            if failure_link is not None:
+                failure_text = failure_link.text()
+        except Exception:
+            pass
+        log_box = getattr(self.window, "log_box", None)
+        log_lines = []
+        try:
+            if log_box is not None:
+                log_lines = log_box.toPlainText().splitlines()[-80:]
+        except Exception:
+            pass
+        result = {
+            "ok": True,
+            "run_id": self._current_run_id(),
+            "preset": self._current_preset(),
+            "running": running,
+            "paused": paused,
+            "current_step_index": getattr(self.window, "current_task_index", -1),
+            "current_step": (TASKS[self.window.current_task_index].get("description", "")
+                             if 0 <= getattr(self.window, "current_task_index", -1) < len(TASKS) else ""),
+            "execution_states": states,
+            "failed_steps": failed,
+            "failure_link": failure_text,
+            "log_tail": "\n".join(log_lines),
+            "recording": self._recording_summary() if self.current_recording else None,
+        }
+        target = self._scene_target_window()
+        if target is None:
+            result["screenshot_error"] = "没有明确的目标窗口；请先指定窗口并运行或选择目标。"
+            return result
+        try:
+            rect = {
+                "left": int(target.left), "top": int(target.top),
+                "width": max(1, int(target.width)), "height": max(1, int(target.height)),
+            }
+            frame = capture_screen(rect)
+            if frame is None or frame.size == 0:
+                raise RuntimeError("空画面")
+            ok, encoded = cv2.imencode(".png", frame)
+            if not ok:
+                raise RuntimeError("图片编码失败")
+            result.update({
+                "target": {"window_id": str(getattr(target, "_hWnd", "")),
+                           "title": str(getattr(target, "title", "") or ""), "rect": rect},
+                "width": int(frame.shape[1]), "height": int(frame.shape[0]),
+                "mime": "image/png",
+                "data_base64": base64.b64encode(encoded.tobytes()).decode("ascii"),
+            })
+        except Exception as exc:
+            result["screenshot_error"] = f"目标窗口截图失败：{exc}"
+        return result
 
     # ------------------------------------------------------------------
     # Blueprint (conditions, loops, exception branches)

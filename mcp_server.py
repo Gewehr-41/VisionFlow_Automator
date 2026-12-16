@@ -153,7 +153,10 @@ TOOLS = [
            "request_id": {"type": "string"}}, ["draft_id", "expected_revision", "request_id"]),
     _tool("vf_run_script", "在用户确认后启动指定预设和目标窗口的回放；会实际发送输入。",
           {"preset": {"type": "string"}, "window_id": {"type": "string"},
-           "loop": {"type": "boolean"}}, ["preset"]),
+           "loop": {"type": "boolean"},
+           "breakpoint_step_ids": {"type": "array", "items": {"type": "string"},
+                                   "description": "可选：运行到这些步骤 id 前暂停，等待 vf_resume_script"}},
+          ["preset"]),
     _tool("vf_status", "查看脚本运行状态、当前步骤和录制状态。",
           {"run_id": {"type": "string"}}),
     _tool("vf_stop_script", "立即请求停止正在运行的脚本，不依赖模型响应。",
@@ -203,6 +206,11 @@ TOOLS = [
           {"draft_id": {"type": "string"}, "expected_revision": {"type": "string"},
            "request_id": {"type": "string"}},
           ["draft_id", "expected_revision", "request_id"]),
+    _tool("vf_pause_script", "暂停运行中的脚本；可在命中断点或手动检查时使用。"),
+    _tool("vf_resume_script", "继续被暂停的脚本。"),
+    _tool("vf_get_scene",
+          "读取当前运行现场：步骤状态、失败步骤、日志末尾、目标窗口截图，供 DSH 分析下一步或修复。"
+          "会返回图片；只捕获当前目标窗口，不抓取整个桌面。"),
 ]
 
 

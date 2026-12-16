@@ -130,9 +130,28 @@ this plugin yet; report that limitation instead of claiming the feature.
 3. Compare the observed counter/state before and after replay. If the goal was
    completed during exploration, do not replay again just to test.
 
+## Breakpoints, pause and failure context
+
+1. `vf_run_script` accepts `breakpoint_step_ids`: the run pauses before entering
+   any listed step. Use `vf_status` to inspect `paused`, current step and
+   execution states, then `vf_resume_script` or `vf_stop_script`.
+2. `vf_pause_script` pauses at a safe point and `vf_resume_script` continues;
+   neither replaces the independent stop path.
+3. `vf_get_scene` returns the failed/current step, `execution_states`, a bounded
+   log tail and a screenshot of the current target window. It does not capture
+   unrelated windows. Use it after a failure to explain what happened before
+   proposing a new draft.
+4. Breakpoints only trigger before a step and pause via the existing pause
+   event. They are not a debugger for stepping inside one VisionFlow step;
+   do not claim that capability. "Pause and save a live scene for automatic
+   DSH repair" is still a manual handoff: the model must call `vf_get_scene`,
+   analyze it, and create a new preview draft.
+
 ## Tool map
 
 - State: `vf_ping`, `vf_project_state`, `vf_list_windows`, `vf_status`
+- Run control: `vf_run_script`, `vf_pause_script`, `vf_resume_script`,
+  `vf_get_scene`, `vf_stop_script`
 - Blueprint: `vf_get_blueprint`, `vf_preview_blueprint`,
   `vf_commit_blueprint`
 - Recording: `vf_start_recording`, `vf_stop_recording`, `vf_get_recording`,

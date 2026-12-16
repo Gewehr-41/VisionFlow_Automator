@@ -173,7 +173,8 @@ TOOLS = [
           ["action_id"]),
     _tool("vf_get_blueprint",
           "读取指定预设的完整蓝图：任务节点、按 id 表示的 connections、布局和分组元数据。"
-          "节点保留原任务字段；条件/循环/事件/选择的跳转字段也可直接编辑。",
+          "节点保留原任务字段；条件/循环/事件/选择的跳转字段也可直接编辑。"
+          "没有显式 flow_next 的普通节点在 VisionFlow 中按顺序隐式连接，connections 只列显式连接。",
           {"preset": {"type": "string", "description": "预设名；省略为当前预设"}}),
     _tool("vf_preview_blueprint",
           "整图预览并校验蓝图草稿：支持 condition（true/false）、loop（body/exit、有限 loop_count）、"

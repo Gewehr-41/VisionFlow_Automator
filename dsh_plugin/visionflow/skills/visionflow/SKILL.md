@@ -86,7 +86,8 @@ list. Read and edit the blueprint with `vf_get_blueprint`,
 4. Supply `connections` as stable node IDs with port names. When supplied,
    connections are authoritative and replace the task jump fields; otherwise
    the returned task jump fields are used. Do not duplicate a branch in both
-   places.
+   places. Nodes without an explicit `flow_next` follow the task order
+   implicitly; `connections` lists only explicit branches.
 5. `vf_preview_blueprint` returns `errors`, `warnings`, `risks`, `revision`
    and `committable`. Never commit when `errors` is non-empty. Show warnings
    and coordinate-click risks to the user; ask before submitting.

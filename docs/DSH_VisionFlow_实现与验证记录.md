@@ -1,0 +1,149 @@
+# VisionFlow × DeepSeek Harness 集成实现与验证记录
+
+日期：2026-12-16
+项目：VisionFlow Automator 0.6.0
+DSH：0.3.0-rc.2（desktop profile）
+
+## 1. 已实现内容
+
+### 1.1 架构
+
+- `agent_service.py`：VisionFlow 主界面内的白名单业务服务（Qt 主线程执行），负责工程状态、窗口枚举、录制会话、动作图片、临时模板、离线匹配、草稿预览/提交、运行状态与脚本控制。
+- `agent_ipc.py`：主界面启动时绑定 `127.0.0.1` 随机端口，生成本次进程的随机 token，把本地端点写入当前用户临时目录的 `VisionFlowAutomator/agent_ipc.json`。MCP 适配器用 token 认证；按当前用户临时目录和 loopback 限制访问范围。
+- `mcp_server.py`：独立的 stdio MCP 适配器，只做协议转换和白名单调用，不直接控制输入、不修改工程文件。
+- `dsh_plugin/visionflow/`：DSH 本机可安装 bundle。
+  - `@deepseek-ai/dsh-mcp-client` 行：`serverName: visionflow`，`transport: stdio`。
+  - `@deepseek-ai/dsh-skill-filesystem` 行：`providerName: visionflow`，仅扫描 bundle 内 Skill 根。
+  - `skills/visionflow/SKILL.md`：`visionflow-script-builder` Skill。
+  - 本地化标题/描述、SVG 图标、README、安装/卸载说明。
+
+没有启动第二个 VisionFlow GUI，没有绕开主界面写 `saved_*.json`，没有开放任意命令、任意文件或任意窗口操作。
+
+### 1.2 MCP 工具（16 个）
+
+| 工具 | 用途 |
+|---|---|
+| `vf_ping` | 检查运行中 VisionFlow 的版本/能力 |
+| `vf_project_state` | 读取预设、revision、运行/录制状态、分页步骤 |
+| `vf_list_windows` | 枚举可见窗口及 `window_id`/矩形 |
+| `vf_start_recording` | 对显式窗口开始录制，返回会话与坐标约定 |
+| `vf_stop_recording` | 停止并等待末帧，重复调用保持幂等 |
+| `vf_get_recording` | 分页读取动作、窗口局部坐标、前后图引用 |
+| `vf_action_image` | 返回动作前/后目标窗口图片 |
+| `vf_extract_template` | 按原图像素矩形裁剪临时模板并返回点击偏移 |
+| `vf_test_recognition` | 在录制帧上离线匹配，不点击 |
+| `vf_preview_steps` | 生成带 revision/待审项/风险的草稿 |
+| `vf_commit_steps` | 用户确认后一次提交；校验 revision 与 request_id 幂等 |
+| `vf_run_script` | 在显式预设/目标窗口上启动回放 |
+| `vf_status` | 查看运行、当前步骤、结束原因、录制状态 |
+| `vf_stop_script` | 独立于模型请求地停止脚本 |
+| `vf_prepare_action` | 录制漏记时保存动作前画面和意图 |
+| `vf_finish_action` | 用 action_id 关联合规录制事件或补记，避免双记 |
+
+### 1.3 安全与数据约束
+
+- 仅监听回环地址；端点文件位于当前用户临时目录，每次启动随机 token。
+- IPC 请求中的 method 必须命中白名单；其余返回错误。
+- 录制默认不保存可打印按键原文（`capture_printable_keys=false`）；密码框场景由 Skill 明令禁止。
+- 草稿阶段模板仅在内存中，不写入图标库；只有 `vf_commit_steps` 才写文件。
+- 提交前检查运行状态、编辑器中未应用修改、草稿 revision、目标工程 revision、待审项、模板计划。
+- 提交采用单次批量写入；写入模板失败/保存失败时回滚内存工程，并只删除本次新写入的模板文件。
+- 对 `custom` 和已命名预设都通过既有主界面 API 保存。
+
+## 2. DSH 扩展入口实测
+
+- 运行时版本由 `cordis_inspect` 的 Host `Runtime.getVersion` 确认：`0.3.0-rc.2`。
+- 当前 profile：`C:\Users\baconing\.dsh\profiles\desktop`。
+- 安装方式：使用 DSH `plugin_manager` 的 `install_bundle`，目标为本目录的 `dsh_plugin/visionflow`，bundle 名 `@local/visionflow-dsh`，版本 `1.0.0`。
+- 安装返回 `application: applied`；MCP 行 `include:visionflow-mcp` 和 Skill provider 行 `include:visionflow-skills` 均为 `active`。
+- 真实 DSH 会话中成功调用 `mcp__visionflow__vf_ping`、`mcp__visionflow__vf_project_state` 等工具。
+- Skill 目录中出现 `visionflow-script-builder`，并可加载。
+- 未重启整个 DSH 桌面进程（避免中断当前会话）；通过插件重载和重启 MCP 适配器进程后再次调用 `vf_ping` 成功，确认工具发现、stdio 适配器和 Skill 提供器有效。安装后要求新开 DSH 会话以刷新工具目录的说明已写入 bundle README。
+
+## 3. 真实录制与脚本验收
+
+验收期间使用隔离目录：
+
+- `%TEMP%\vf_dsh_accept2_data`（`VF_DATA_DIR`）
+- `%TEMP%\vf_dsh_accept2_icons`（`VF_ICON_DIR`）
+
+真实运行的是 VisionFlow 主界面（非离屏测试替身），目标窗口为 `tests/dsh_test_target.py` 的 `VisionFlow DSH Test Window`。
+
+### 3.1 录制
+
+录制会话 `4515e49e824746b08bfe4803f6d0e5c7` 实际捕获 6 个事件：
+
+- 点击「打开面板」`(128,156)`
+- 点击计数器 `(118,286)`
+- 空白点击 `(58,361)`
+- 空白拖动 `(258,371)→(458,371)`
+- Enter 按键
+- 点击「关闭面板」`(358,286)`
+
+每个点击均有前/后图片；坐标已换算为目标窗口局部坐标；空白点击前后对照确认无变化。
+
+> 环境备注：从 DSH 后台任务/受限上下文启动进程时，Windows 低层输入钩子没有收到注入事件；改为在普通前台上下文启动同一份 VisionFlow 代码后，录制器正常捕获全部 6 个事件。这属于本机测试上下文的权限/前台差异，不是改动后的录制器逻辑。正常用户从桌面启动 VisionFlow 时应使用前台启动方式。
+
+### 3.2 模板与离线识别
+
+- 打开按钮模板：`tpl_44a65b7a2ac3`，裁剪 `[70,132,116,48]`，点击偏移 `[0,0]`；成功帧得分 1.0，命中。
+- 计数器模板：`tpl_0c756c533444`，裁剪 `[70,263,96,46]`（从打开面板后的 `after` 帧提取）；面板关闭帧得分 `0.3609`，未命中；面板打开帧得分 `1.0`，命中，中心 `[118,286]`。
+- 关闭按钮模板：`tpl_ca2ed3164f87`，裁剪 `[310,263,96,46]`；面板关闭帧得分 `0.4256`，未命中；面板打开帧得分 `1.0`，命中，中心 `[358,286]`。
+
+发现并记录了一个既有录制器细节：`before` 帧来自 `pre_click_seconds` 前的缓存，而不是点击瞬间。因此快速变化的界面可能看到较早状态；选用较小的 `pre_click_seconds` 或检查 `after` 帧。Skill 已写明此约束。
+
+### 3.3 预览与提交
+
+- `vf_preview_steps`：会话 `4515e49e...`，目标新预设 `DSH验收`，`insert_mode=new`。
+- 选择的动作：打开面板、点击计数器、关闭面板；显式忽略空白点击、空白拖动、Enter 键。
+- 返回草稿 `draft_d8aadc6021b248c9a9f197fe4d81373f`，revision `rev_35789c043acb490b`。
+- 3 个步骤：打开面板/点击计数器一次/关闭面板；模板计划 `29/30/31`；`pending=[]`，`committable=true`。
+- 用户测试授权下提交 `request_id=dsh-accept-20261216-1` 成功；再次用同一 request_id 提交返回完全相同结果（幂等）。
+- `vf_project_state` 显示 `DSH验收` 3 步、revision `668a1b870cca7ea1`；隔离图标目录存在 `29.png/30.png/31.png`。
+
+### 3.4 回放与停止
+
+- 新开的目标窗口 `window_id=1771110` 初始 `{panel:false,count:0}`。
+- `vf_run_script`（run `run_0708579faa86`）回放 `DSH验收`；`vf_status` 中三个步骤最终均为 `success`，`running=false`。
+- 目标窗口最终 `{panel:false,count:1}`：计数器恰好增加 1；被忽略的空白点击、拖动、Enter 没有生成步骤。
+- 另一次 `loop=true` 回放（run `run_0e5fa3a7e757`）在运行中通过 `vf_stop_script` 停止；返回 `stopped=true`，之后 `running=false`。停止测试时目标已增加到 count=3，与主验收的“重置后恰好 +1”分开记录。
+- 重启隔离的 VisionFlow 进程后，`DSH验收` 预设与 3 个步骤仍在，`/icons` 中模板文件仍在；这验证了预设/模板持久化。
+
+## 4. 自动化测试
+
+- `python -m unittest tests.test_dsh_agent_bridge`：6 个测试通过（模板裁剪/离线识别、草稿提交/幂等、revision 过期、取消零写入、保存失败回滚、命名预设插入）。
+- `python -m unittest tests.test_agent_tools tests.test_recorder_features -v`（隔离 `VF_DATA_DIR`）：27 个测试通过。
+- `python -m unittest discover -s tests -p 'test_*.py'`：1121 个测试全部通过（212 秒）。
+- 新增测试中通过给 `save_presets/save_tasks` 打桩和隔离图标目录，确认测试期间真实 `saved_presets.json`、`saved_tasks.json` 哈希不变。
+
+## 5. 数据说明（需留意）
+
+开发/测试初期曾有一次测试误写真实 `saved_presets.json`。已做如下处理：
+
+- 将 `saved_tasks.json` 恢复为测试前保留的原有“识别并点击主界面委托入口”单步骤数据。
+- 将 `saved_presets.json` 恢复为仓库基线版本（`追加每日任务`、`追加最高关卡`、`追加委托`、`日常` 四个预设及元数据）；该基线内容与测试前的 HEAD 备份一致。
+- 之后所有真实 GUI 验收均改用 `VF_DATA_DIR`/`VF_ICON_DIR` 隔离目录，不再写真实数据。
+- 被覆盖时的临时副本保存在 `%TEMP%\vf_clobbered_user_data_20261216`，供人工核对。
+
+如果原本还保存了该备份之外的额外自定义预设，需要从其他个人备份恢复；本文不声称找回了该部分。`saved_settings.json`、`saved_blueprint_*.json` 和用户图标未被本次验收写入。
+
+## 6. 已知限制与未验证项
+
+1. 本次没有使用 DSH 的独立桌面操作工具发送录制动作；真实动作由 `pyautogui` 模拟输入完成。MCP 工具调用、录制、提交、回放本身均在真实 DSH 会话与真实 GUI 中执行。
+   隔离验收的提交是按用户初始“开发、测试和实际验证”的授权执行的；正式项目中的 `vf_commit_steps` 仍由 Skill 要求先取得用户对草稿的明确确认。
+2. 没有重启整个 DSH 桌面应用；只验证了插件热重载、MCP 进程重启和安装后的工具/Skill 发现。若需要彻底确认新会话行为，用户可重启 DSH 再发一次测试消息。
+3. 没有验证目标窗口缩放/DPI 变化、窗口移动后回放以及多显示器场景；当前验收只覆盖固定位置的本地测试窗。
+4. 坐标点击、键组合、未识别按键会被显式标记为风险/待审，不会自动猜测。录制中的按键事件不会包含可打印字符原文（除非显式开启）。
+5. 浏览器中的插件管理卡片、图标与本地化描述尚未做人工视觉验收；已检查安装的 bundle 资源及 Skill/MCP 激活状态。
+6. 结构上由 DSH 侧提供 `vf_prepare_action`/`vf_finish_action` 兜底；本次在受限后台启动方式下验证过兜底，正常前台启动下验证过低层录制器，未在同一会话同时验证两者。
+7. 本机还有若干由 DSH 后台任务启动的旧测试 VisionFlow 进程，其权限高于当前会话，无法由本会话结束；请手工关闭或重启后再使用正式实例。
+
+## 7. 复现步骤
+
+1. 正常前台启动 VisionFlow。
+2. 在 DSH 安装 `dsh_plugin/visionflow`，确认 `include:visionflow-mcp` 和 `include:visionflow-skills` 为 active。
+3. 新开 DSH 会话，调用 `vf_ping`、`vf_project_state`、`vf_list_windows`。
+4. 调用 `vf_start_recording`，在目标窗口执行用户动作，再调用 `vf_stop_recording`/`vf_get_recording`。
+5. 用 `vf_action_image` 检查前后帧；用 `vf_extract_template`、`vf_test_recognition` 制备并验证模板。
+6. 用 `vf_preview_steps` 生成草稿；经用户确认后用 `vf_commit_steps` 提交。
+7. 用 `vf_run_script` 回放、用 `vf_status` 观察、用 `vf_stop_script` 停止。

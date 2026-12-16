@@ -1,0 +1,26 @@
+{
+  "name": "@local/visionflow-dsh",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Connects DeepSeek Harness to a running VisionFlow Automator instance for recording, script drafts and replay.",
+  "exports": {
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "README.md",
+    "locale/*.json",
+    "icon.svg",
+    "skills"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

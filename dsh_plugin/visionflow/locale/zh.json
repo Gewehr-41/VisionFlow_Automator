@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "VisionFlow Automator 桥接",
+    "description": "把 VisionFlow Automator 连接到 DeepSeek Harness。先启动 VisionFlow，再用 visionflow 工具查看工程、录制动作、预览并提交脚本步骤、运行或停止预设。输入由正在运行的 VisionFlow 主界面控制，只开放本地白名单工具。"
+  }
+}

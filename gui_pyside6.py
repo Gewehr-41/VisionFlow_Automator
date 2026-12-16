@@ -4021,6 +4021,18 @@ def main():
         ui_theme.apply_title_bar(window)
     except Exception:
         pass
+    # DSH 本地桥接：只开放白名单工具，MCP 适配器通过本机回环 + token 访问正在运行的 GUI。
+    agent_ipc_server = None
+    try:
+        from agent_ipc import start_agent_ipc
+        agent_ipc_server = start_agent_ipc(window)
+        window._agent_ipc_server = agent_ipc_server
+        if agent_ipc_server is not None:
+            window.append_log("DSH 本地桥接已启动。")
+    except Exception as exc:
+        window.append_log(f"DSH 本地桥接启动失败：{exc}")
+    if agent_ipc_server is not None:
+        app.aboutToQuit.connect(agent_ipc_server.stop)
     # 启动后自动检查一次更新：后台线程，超时/断网/限流都不影响使用（F11）
     if settings_store.get_check_update_on_start():
         window.start_update_check(manual=False)

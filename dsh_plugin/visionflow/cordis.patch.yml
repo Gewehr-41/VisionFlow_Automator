@@ -1,0 +1,21 @@
+- insert:
+    - id: visionflow-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: visionflow
+        transport: stdio
+        command: 'C:/Users/baconing/AppData/Local/Programs/Python/Python310/python.exe'
+        args:
+          - 'C:/Users/baconing/Desktop/VisionFlow_Automator/mcp_server.py'
+        cwd: 'C:/Users/baconing/Desktop/VisionFlow_Automator'
+        failOnStartupError: true
+        startupTimeoutMs: 15000
+        toolCallTimeoutMs: 120000
+    - id: visionflow-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: visionflow
+        includeDefaultRoots: false
+        watch: false
+        customSkillDirs:
+          - 'C:/Users/baconing/Desktop/VisionFlow_Automator/dsh_plugin/visionflow/skills'

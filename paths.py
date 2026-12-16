@@ -14,6 +14,7 @@
   · **只读资源**（`icons/`）：随程序分发。打包后位于 `sys._MEIPASS`，源码运行时是项目根。
   · **可写数据**（4 个 JSON）：放在"程序目录"——打包后是 exe 所在目录，源码运行时是项目根。
     可用环境变量 **`VF_DATA_DIR`** 覆盖（便携部署、测试隔离都用它）。
+  · **只读模板**默认在资源目录 `icons/`；隔离验收时可用 **`VF_ICON_DIR`** 覆盖模板目录。
 
 兼容性：`config.ICON_DIR` 与 `tasks.*_FILE` 仍然是可导入的模块级名字，
 既有代码与测试里的 `tasks.PRESETS_FILE = <临时目录>` 这类补丁继续有效。
@@ -55,7 +56,7 @@ def data_dir():
 
 # ---- 对外常量（在导入时定下；改环境变量请在导入之前设置）----
 
-ICON_DIR = os.path.join(resource_root(), "icons")
+ICON_DIR = os.environ.get("VF_ICON_DIR") or os.path.join(resource_root(), "icons")
 
 TASKS_FILE = os.path.join(data_dir(), "saved_tasks.json")
 PRESETS_FILE = os.path.join(data_dir(), "saved_presets.json")

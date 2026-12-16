@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "VisionFlow Automator bridge",
+    "description": "Connects VisionFlow Automator to DeepSeek Harness. Start VisionFlow first, then use the visionflow tools to inspect projects, record actions, preview and commit script steps, and run or stop a preset. Admin input is controlled by the running VisionFlow GUI; only whitelisted local tools are exposed."
+  }
+}

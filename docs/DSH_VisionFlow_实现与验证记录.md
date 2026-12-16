@@ -209,4 +209,6 @@ DSH：0.3.0-rc.2（desktop profile）
 - 受限游戏输入：`vf_click`、`vf_drag`、`vf_key`、`vf_move_mouse`。必须显式传 `window_id`，坐标是窗口局部坐标；工具会确认目标可见、尝试置于前台并拒绝越界坐标；不提供任意文本输入。录制中调用时自动用 `prepare_action`/`finish_action` 关联动作，避免漏记或双记。
 - 修复上下文：`vf_repair_context` 一次返回 `vf_get_scene` 的截图/失败步骤/日志和 `vf_get_blueprint` 的 tasks/connections/layout；只读，不自动重试或修改，需 DSH 分析后重新预览、确认并提交。
 - 单元测试：`tests.test_dsh_game_input` 4 个通过（坐标换算、越界拒绝、缺失窗口、拒绝任意文本输入）；`tests.test_dsh_presets` 3 个通过（创建/复制/重命名/切换/删除、非法名称、模板列表）。
-- 注意：受限输入测试使用 mock，尚未在真实游戏中用 `vf_click`/`vf_key` 做会改变游戏状态的操作；实际使用时应先确认目标窗口、备份进度，并保持强制停止可用。
+- 真实 DSH 调用：在本地测试窗上使用 `vf_click` 点击打开面板、计数器，再用 `vf_key` 发送 Enter；计数器从 0 变为 1。随后开始录制并用 `vf_click` 再点一次：`record_result` 显示 `matched: recorder`，读取会话得到 1 个带 intent/result 的点击，没有重复记录。
+- 真实 DSH 调用还验证了 `vf_list_templates`（120 个模板）、`vf_select_preset custom` 和 `vf_repair_context custom`（返回现场截图与蓝图）；没有用 `vf_click`/`vf_key` 对真实游戏做改变进度的操作。
+- 注意：实际游戏输入需要用户明确授权、目标窗口在前台、确认坐标与资源后果；任何错误或异常都应先停止，不要为了测试重复操作。

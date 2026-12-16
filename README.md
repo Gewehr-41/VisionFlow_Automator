@@ -199,7 +199,7 @@ Release 上传两个 zip 后：
 ### 2.4 DSH 插件（AI 操作）
 
 VisionFlow 可以通过 DeepSeek Harness 插件由 AI 探索游戏、录制动作并制作预设。
-插件独立发布为 **`@gewher-41/visionflow-dsh`**，许可证为 MIT。
+插件独立发布为 **`@gewehr_41/visionflow-dsh`**，许可证为 MIT。
 
 要求：
 
@@ -209,7 +209,7 @@ VisionFlow 可以通过 DeepSeek Harness 插件由 AI 探索游戏、录制动�
 
 安装：
 
-1. 用 DSH 插件管理器安装 `@gewher-41/visionflow-dsh`；离线时解压发布包后，
+1. 用 DSH 插件管理器安装 `@gewehr_41/visionflow-dsh`；离线时解压发布包后，
    在 DSH **Plugins → Add plugin** 选择插件目录。
 2. 启动 VisionFlow，然后打开一个新的 DSH 会话；
 3. 在会话中确认 `visionflow-script-builder` Skill 已加载，并先调用 `vf_ping`。

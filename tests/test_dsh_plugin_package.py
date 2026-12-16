@@ -16,7 +16,7 @@ class DshPluginPackageTests(unittest.TestCase):
         self.patch = (PLUGIN / "cordis.patch.yml").read_text("utf-8")
 
     def test_public_package_metadata(self):
-        self.assertEqual(self.manifest["name"], "@gewher-41/visionflow-dsh")
+        self.assertEqual(self.manifest["name"], "@gewehr_41/visionflow-dsh")
         self.assertEqual(self.manifest["license"], "MIT")
         self.assertNotEqual(self.manifest.get("private"), True)
         self.assertEqual(self.manifest["publishConfig"]["access"], "public")
@@ -42,7 +42,7 @@ class DshPluginPackageTests(unittest.TestCase):
 
     def test_install_links_are_present(self):
         readme = (PLUGIN / "README.md").read_text("utf-8")
-        self.assertIn("@gewher-41/visionflow-dsh", readme)
+        self.assertIn("@gewehr_41/visionflow-dsh", readme)
         self.assertIn("VISIONFLOW_HOME", readme)
         self.assertIn("MIT", readme)
 

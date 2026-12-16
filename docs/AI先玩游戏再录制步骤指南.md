@@ -20,7 +20,7 @@ AI 永远不要直接改 `saved_*.json`、`icons/` 或 VisionFlow 进程中的�
 
 ### 安装 DSH 插件
 
-1. 在 DSH 插件管理器中安装 `@gewher-41/visionflow-dsh`；离线时解压发布包，
+1. 在 DSH 插件管理器中安装 `@gewehr_41/visionflow-dsh`；离线时解压发布包，
    在 **Plugins → Add plugin** 选择解压目录。
 2. 确认本机有 Python 3.10+。默认使用 `python` 命令；如果找不到，设置
    `VISIONFLOW_PYTHON` 为 Python 可执行文件路径。

@@ -6,7 +6,7 @@
         transport: stdio
         command: !!js "process.env.VISIONFLOW_PYTHON || 'python'"
         args:
-          - !!js "(process.env.DSH_PROFILE_DIR || process.argv.find(a => typeof a === 'string' && a.includes('profiles'))) ? (process.env.DSH_PROFILE_DIR || process.argv.find(a => typeof a === 'string' && a.includes('profiles'))) + '/node_modules/@gewher-41/visionflow-dsh/python/mcp_server.py' : (process.env.VISIONFLOW_HOME || ((process.env.USERPROFILE || '') + '/Desktop/VisionFlow_Automator')) + '/mcp_server.py'"
+          - !!js "(process.env.DSH_PROFILE_DIR || process.argv.find(a => typeof a === 'string' && a.includes('profiles'))) ? (process.env.DSH_PROFILE_DIR || process.argv.find(a => typeof a === 'string' && a.includes('profiles'))) + '/node_modules/@gewehr_41/visionflow-dsh/python/mcp_server.py' : (process.env.VISIONFLOW_HOME || ((process.env.USERPROFILE || '') + '/Desktop/VisionFlow_Automator')) + '/mcp_server.py'"
         failOnStartupError: true
         startupTimeoutMs: 15000
         toolCallTimeoutMs: 120000
@@ -17,4 +17,4 @@
         includeDefaultRoots: false
         watch: false
         customSkillDirs:
-          - !!js "(process.env.DSH_PROFILE_DIR || process.argv.find(a => typeof a === 'string' && a.includes('profiles'))) ? (process.env.DSH_PROFILE_DIR || process.argv.find(a => typeof a === 'string' && a.includes('profiles'))) + '/node_modules/@gewher-41/visionflow-dsh/skills' : (process.env.VISIONFLOW_HOME || ((process.env.USERPROFILE || '') + '/Desktop/VisionFlow_Automator')) + '/dsh_plugin/visionflow/skills'"
+          - !!js "(process.env.DSH_PROFILE_DIR || process.argv.find(a => typeof a === 'string' && a.includes('profiles'))) ? (process.env.DSH_PROFILE_DIR || process.argv.find(a => typeof a === 'string' && a.includes('profiles'))) + '/node_modules/@gewehr_41/visionflow-dsh/skills' : (process.env.VISIONFLOW_HOME || ((process.env.USERPROFILE || '') + '/Desktop/VisionFlow_Automator')) + '/dsh_plugin/visionflow/skills'"

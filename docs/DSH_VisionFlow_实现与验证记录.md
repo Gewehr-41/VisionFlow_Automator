@@ -200,6 +200,7 @@ DSH：0.3.0-rc.2（desktop profile）
 - `vf_get_scene` 返回当前/失败步骤、`execution_states`、失败提示、最近 80 行日志和目标窗口截图（仅目标窗口，不抓整个桌面），用于 DSH 重新分析。
 - 核心执行队列的断点测试 `tests.test_dsh_run_control` 已通过：在第二步前暂停，继续后完成；其他桥接/蓝图测试通过。
 - 断点只支持“步骤执行前暂停”，不是单步内部调试；自动生成修复草稿仍未实现，仍需 DSH 主动读取现场、分析、重新预览和提交。
+- `vf_wait_run` 可最多等待 115 秒；DSH 启动的脚本完成/失败时不再弹出阻塞式 QMessageBox，失败会立即返回 `needs_repair`、`failed_steps` 并保存本次现场。后续 `vf_repair_context` 优先使用保存的快照，避免失败后游戏画面变化导致现场丢失。
 
 ## 11. 预设生命周期、受限键鼠与修复上下文
 
@@ -212,3 +213,4 @@ DSH：0.3.0-rc.2（desktop profile）
 - 真实 DSH 调用：在本地测试窗上使用 `vf_click` 点击打开面板、计数器，再用 `vf_key` 发送 Enter；计数器从 0 变为 1。随后开始录制并用 `vf_click` 再点一次：`record_result` 显示 `matched: recorder`，读取会话得到 1 个带 intent/result 的点击，没有重复记录。
 - 真实 DSH 调用还验证了 `vf_list_templates`（120 个模板）、`vf_select_preset custom` 和 `vf_repair_context custom`（返回现场截图与蓝图）；没有用 `vf_click`/`vf_key` 对真实游戏做改变进度的操作。
 - 注意：实际游戏输入需要用户明确授权、目标窗口在前台、确认坐标与资源后果；任何错误或异常都应先停止，不要为了测试重复操作。
+- 真实失败闭环验证：临时预设 `DSH自动修复自检_1` 只含一个必选识别步骤（模板 `auto`、超时 0.4 秒）；在测试窗运行后 `vf_wait_run` 返回 `execution_states.fail_step=timeout`、`needs_repair=true`、`repair_context_ready=true`，且没有弹出阻塞对话框；紧接着 `vf_repair_context` 返回失败截图、失败步骤、日志和完整蓝图。随后用 `vf_delete_preset` 删除临时预设，恢复为 `custom`。

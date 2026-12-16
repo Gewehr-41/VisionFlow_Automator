@@ -255,6 +255,11 @@ TOOLS = [
           "一次返回失败现场、目标窗口截图和当前完整蓝图（tasks/connections/layout），"
           "供 DSH 分析问题并生成修复草稿；不写入、不自动重试。",
           {"preset": {"type": "string"}}),
+    _tool("vf_wait_run",
+          "等待当前脚本运行结束（最多 115 秒），返回状态、失败步骤和是否需要修复；"
+          "失败时自动保存本次现场供 vf_repair_context 使用。",
+          {"timeout_ms": {"type": "integer", "minimum": 0, "maximum": 115000}},
+          []),
 ]
 
 

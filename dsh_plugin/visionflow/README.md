@@ -33,6 +33,10 @@ Automator instance on the same Windows machine.
   `vf_move_mouse`) accepts only an explicit visible window and window-local
   coordinates; `vf_repair_context` returns screenshot + failure + blueprint
   for a DSH-authored repair draft.
+- `vf_wait_run` waits for completion/failure and, for DSH-owned runs,
+  suppresses blocking completion dialogs. On failure it captures the scene
+  immediately for `vf_repair_context`, supporting a closed
+  run → wait → analyze → preview → confirm → repair → rerun loop.
 - The `visionflow-script-builder` skill with operating rules for recording,
   template selection, confirmation, commit and replay.
 - A local filesystem skill provider (custom root only) for that skill.

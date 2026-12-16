@@ -173,6 +173,13 @@ this plugin yet; report that limitation instead of claiming the feature.
   layout). It is read-only: analyze it, produce a new preview draft, obtain
   confirmation, commit, then run again. It never auto-retries a purchase,
   challenge, or reward claim.
+- Failure loop: after `vf_run_script`, call `vf_wait_run` (it waits up to the
+  requested budget and suppresses blocking completion dialogs for DSH runs).
+  If `needs_repair` is true, call `vf_repair_context` immediately: VisionFlow
+  has already saved the failed run's target-window scene and blueprint, even if
+  the game screen changes afterwards. Analyze it, create a new preview draft,
+  let the user confirm, commit, then run again. Never loop a paid/rare action
+  automatically.
 
 ## Tool map
 

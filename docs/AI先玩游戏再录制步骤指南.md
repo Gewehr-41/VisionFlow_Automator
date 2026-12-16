@@ -572,3 +572,8 @@ loop（loop_count = 3）
   录制期间调用会自动用 prepare/finish 关联到录制动作。
 - 修复交接：`vf_repair_context` 一次返回失败现场、截图和完整蓝图。AI 分析后
   生成新的预览草稿，用户确认后再提交和运行；不会自动重试或重复消耗。
+- 失败闭环：调用 `vf_run_script` 后调用 `vf_wait_run` 等待结束；失败时返回
+  `needs_repair=true` 并自动保存现场（DSH 启动的运行不会弹出阻塞式完成/失败提示）。
+  接着调用 `vf_repair_context` 获取现场截图和蓝图，修改后重新
+  `vf_preview_blueprint`，用户确认再 `vf_commit_blueprint`，然后再运行验证。
+  有消耗的动作不能自动循环重试，必须重新确认。

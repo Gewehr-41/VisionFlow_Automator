@@ -65,6 +65,7 @@ class AgentService:
         self._hints = []
         self._action_cache = {}
         self._last_run_target = None
+        self.last_repair_context = None
 
     # ------------------------------------------------------------------
     # Basics
@@ -141,6 +142,8 @@ class AgentService:
                 p.get("window_id"), p.get("x"), p.get("y"), p.get("duration", 0.15))),
             "vf_repair_context": ("get_repair_context", lambda p: self.get_repair_context(
                 p.get("preset"))),
+            "vf_wait_run": ("wait_run", lambda p: self.wait_run(
+                p.get("timeout_ms", 30000))),
         }
         if method not in table:
             return {"ok": False, "error": f"未开放的工具：{method}"}
@@ -162,6 +165,7 @@ class AgentService:
                 "pause_resume", "breakpoints", "scene_capture",
                 "preset_management",
                 "scoped_game_input", "repair_context",
+                "wait_run", "automatic_failure_context",
             ],
             "recording": self.current_recording,
         }
@@ -1181,6 +1185,7 @@ class AgentService:
             self.window.loop_checkbox.setChecked(bool(loop))
         run_id = "run_" + uuid.uuid4().hex[:12]
         self.window._vf_run_id = run_id
+        self.window._vf_suppress_completion_dialog = True
         self.window._vf_breakpoint_ids = {str(item) for item in (breakpoints or []) if item}
         target_title = window_title or str(self.window.window_combo.currentText() or "").strip()
         self._last_run_target = (
@@ -1191,6 +1196,7 @@ class AgentService:
         except Exception as exc:
             return {"ok": False, "error": f"启动脚本失败：{exc}"}
         if not self._is_running():
+            self.window._vf_suppress_completion_dialog = False
             return {"ok": False, "error": "脚本未启动（可能被预检阻止，请查看主界面日志）。"}
         return {"ok": True, "run_id": run_id, "preset": target_preset,
                 "window_id": window_id, "window_title": window_title,
@@ -1206,8 +1212,19 @@ class AgentService:
         pause_event = getattr(self.window, "pause_event", None)
         stop_requested = bool(stop_event is not None and stop_event.is_set())
         paused = bool(running and pause_event is not None and pause_event.is_set())
+        failed_steps = []
+        for task_id, task_state in state.items():
+            if str(task_state) in ("failed", "error", "timeout"):
+                task = next((item for item in tasks if str(item.get("id")) == str(task_id)), None)
+                failed_steps.append({
+                    "step_id": str(task_id),
+                    "description": (task or {}).get("description", ""),
+                    "state": str(task_state),
+                })
         if running:
             ended_reason = ""
+        elif failed_steps:
+            ended_reason = "failed"
         elif stop_requested:
             ended_reason = "stopped"
         else:
@@ -1226,6 +1243,8 @@ class AgentService:
             "current_step": (tasks[current_index].get("description", "")
                              if 0 <= current_index < len(tasks) else ""),
             "execution_states": copy.deepcopy(state),
+            "failed_steps": failed_steps,
+            "needs_repair": bool(failed_steps and not running),
             "recording": self._recording_summary() if self.current_recording else None,
         }
 
@@ -1928,6 +1947,10 @@ class AgentService:
             return {"ok": False, "error": f"鼠标移动失败：{exc}"}
 
     def get_repair_context(self, preset=None):
+        if (self.last_repair_context and
+                self.last_repair_context.get("run_id") == self._current_run_id() and
+                (preset is None or self.last_repair_context.get("preset") == str(preset))):
+            return copy.deepcopy(self.last_repair_context)
         scene = self.get_scene()
         blueprint = self.get_blueprint(preset or scene.get("preset"))
         if not blueprint.get("ok"):
@@ -1960,4 +1983,23 @@ class AgentService:
             result["height"] = scene.get("height")
         if scene.get("screenshot_error"):
             result["screenshot_error"] = scene["screenshot_error"]
+        return result
+
+    def wait_run(self, timeout_ms=30000):
+        try:
+            timeout_ms = max(0, min(int(timeout_ms), 115000))
+        except (TypeError, ValueError):
+            timeout_ms = 30000
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        while self._is_running() and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.05)
+        result = self.status()
+        result["timed_out"] = bool(self._is_running())
+        if not result["running"] and result.get("needs_repair"):
+            # Capture immediately, before the user/AI can change the game scene.
+            context = self.get_repair_context()
+            self.last_repair_context = copy.deepcopy(context)
+            result["repair_context_ready"] = True
+            result["repair_hint"] = context.get("repair_hint", "")
         return result

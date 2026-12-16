@@ -222,6 +222,10 @@ VisionFlow 可以通过 DeepSeek Harness 插件由 AI 探索游戏、录制动�
 [AI 先玩游戏再录制步骤指南](docs/AI先玩游戏再录制步骤指南.md)；
 插件细节见 [DSH 插件 README](dsh_plugin/visionflow/README.md)。
 
+离线包和指南也放在预发布页：
+[VisionFlow DSH Plugin v1.0.0](https://github.com/Gewehr-41/VisionFlow_Automator/releases/tag/dsh-v1.0.0)。
+npm 仅作可选渠道，不影响本地目录或 tarball 安装。
+
 ## 3. 第一次运行
 
 1. 打开目标程序，进入目标控件可见的页面。

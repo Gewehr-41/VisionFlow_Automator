@@ -56,3 +56,10 @@ npm pack
 `%USERPROFILE%\Desktop\VisionFlow_Automator`。
 如果使用打包版 VisionFlow 且没有 `python` 命令，请设置
 `VISIONFLOW_PYTHON` 指向可用的 Python 3.10+。
+
+## 当前发布状态
+
+npm 访问暂时受限期间，已创建 GitHub 预发布（避免影响 VisionFlow 主程序的 latest release 更新检查）：
+<https://github.com/Gewehr-41/VisionFlow_Automator/releases/tag/dsh-v1.0.0>。
+附件包含 `/dist/gewher-41-visionflow-dsh-1.0.0.tgz` 和指南 Markdown。
+npm 恢复后仍可执行 `npm publish --access public` 补充 npm 渠道。

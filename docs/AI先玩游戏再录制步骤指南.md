@@ -15,7 +15,7 @@ AI 永远不要直接改 `saved_*.json`、`icons/` 或 VisionFlow 进程中的�
 相关文档：
 
 - [DSH 集成实现与验证记录](DSH_VisionFlow_实现与验证记录.md)
-- [VisionFlow Skill](../dsh_plugin/visionflow/skills/visionflow/SKILL.md)
+- [VisionFlow Skill](https://github.com/Gewehr-41/visionflow-dsh/blob/main/skills/visionflow/SKILL.md)
 - [DSH 开发任务书](DSH_VisionFlow.md)
 
 ### 安装 DSH 插件

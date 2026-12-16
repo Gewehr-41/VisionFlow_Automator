@@ -3,6 +3,7 @@
 插件包名：`@gewehr-41/visionflow-dsh`
 许可证：MIT
 独立版本：`1.0.0`
+插件仓库：<https://github.com/Gewehr-41/visionflow-dsh>
 
 ## 发布前检查
 

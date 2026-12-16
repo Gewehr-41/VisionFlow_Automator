@@ -222,7 +222,7 @@ npm 包：<https://www.npmjs.com/package/@gewehr-41/visionflow-dsh>（当前版�
 
 完整的探索、录制、模板识别、确认和回放验收流程见
 [AI 先玩游戏再录制步骤指南](docs/AI先玩游戏再录制步骤指南.md)；
-插件细节见 [DSH 插件 README](dsh_plugin/visionflow/README.md)。
+插件源码与文档见 [visionflow-dsh 独立仓库](https://github.com/Gewehr-41/visionflow-dsh)。
 npm 仅作可选渠道，不影响本地目录或 tarball 安装。
 
 ## 3. 第一次运行

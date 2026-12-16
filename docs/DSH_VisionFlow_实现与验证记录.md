@@ -233,4 +233,4 @@ DSH：0.3.0-rc.3（desktop profile）
 - `npm pack --dry-run` 检查到包内包含 LICENSE、README、cordis.patch.yml、locale、icon、skills、python/mcp_server.py；版本 1.0.0。
 - 新增 `tests/test_dsh_plugin_package.py` 检查公开包名、MIT、无本机绝对路径、自带适配器与根 `mcp_server.py` 一致（4 项通过）。
 - 已重新生成 `dist/gewehr-41-visionflow-dsh-1.0.0.tgz`；移除旧的 `@gewher-41` 包后，通过 `install_bundle` 安装该 tarball，返回 `application: applied`。进程命令确认为 profile 下的 `node_modules/@gewehr-41/visionflow-dsh/python/mcp_server.py`，`vf_ping` 返回 `ok: true`。
-- npm 账号 `gewehr-41` 已注册，但本机 CLI 仍为 `ENEEDAUTH`；尚未执行实际 `npm publish`，也尚未在干净用户 profile 上测试。发布步骤见 `docs/DSH_插件发布说明.md`。
+- npm 账号和本机 CLI 登录均已完成（用户名 `gewehr-41`）；`npm publish --access public` 已尝试，但 npm 要求浏览器/2FA 的一次性验证（EOTP），因此尚未完成 npm 发布。GitHub 预发布包已更新为最终 scope；发布步骤见 `docs/DSH_插件发布说明.md`。

@@ -196,6 +196,32 @@ Release 上传两个 zip 后：
 - 增量包只替换清单内文件，**不碰** `saved_*.json`、截图、设置；失败逐文件回滚。
 - 为了兼容旧版更新器：完整包文件名保留 `VisionFlow`，增量包文件名以 `delta` 开头（不要带 `VisionFlow`）。
 
+### 2.4 DSH 插件（AI 操作）
+
+VisionFlow 可以通过 DeepSeek Harness 插件由 AI 探索游戏、录制动作并制作预设。
+插件独立发布为 **`@gewher-41/visionflow-dsh`**，许可证为 MIT。
+
+要求：
+
+- Windows，DSH 0.3.x；
+- VisionFlow 0.6.1 或兼容版本，并先启动主界面；
+- Python 3.10+ 可用（默认命令 `python`；若不在 PATH，设置 `VISIONFLOW_PYTHON`）。
+
+安装：
+
+1. 用 DSH 插件管理器安装 `@gewher-41/visionflow-dsh`；离线时解压发布包后，
+   在 DSH **Plugins → Add plugin** 选择插件目录。
+2. 启动 VisionFlow，然后打开一个新的 DSH 会话；
+3. 在会话中确认 `visionflow-script-builder` Skill 已加载，并先调用 `vf_ping`。
+
+插件自带 MCP 适配器和 Skill，通过 DSH profile 启动参数或 `DSH_PROFILE_DIR` 找到
+自己；如果使用源码目录或特殊 profile 布局，可以设置 `VISIONFLOW_HOME` 指向本项目
+根目录。修改环境变量后需要重启 DSH。
+
+完整的探索、录制、模板识别、确认和回放验收流程见
+[AI 先玩游戏再录制步骤指南](docs/AI先玩游戏再录制步骤指南.md)；
+插件细节见 [DSH 插件 README](dsh_plugin/visionflow/README.md)。
+
 ## 3. 第一次运行
 
 1. 打开目标程序，进入目标控件可见的页面。

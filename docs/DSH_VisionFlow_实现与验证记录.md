@@ -1,8 +1,10 @@
 # VisionFlow × DeepSeek Harness 集成实现与验证记录
 
 日期：2026-12-16
-项目：VisionFlow Automator 0.6.0
-DSH：0.3.0-rc.2（desktop profile）
+项目：VisionFlow Automator 0.6.1
+DSH：0.3.0-rc.3（desktop profile）
+
+> 本文包含早期 0.6.0 / DSH 0.3.0-rc.2 阶段的验证记录；公开发布前的插件包检查见第 13 节。
 
 ## 1. 已实现内容
 
@@ -221,3 +223,14 @@ DSH：0.3.0-rc.2（desktop profile）
 - 按“以后尽可能使用模板识别”的要求，重新从原录制的 9 个动作帧提取模板（模板 35～43），并逐一用对应 before 帧做正样本验证，9 个得分均为 1.0；保留模板 34 作为“任务完成/确认”的等待与点击识别。
 - 最终预设共 11 步：步骤 1～9 全部为 `normal` 识别点击；步骤 10 为 `click=false` 的识别等待（最长 180 秒）；步骤 11 为识别点击确认。`vf_commit_blueprint` 返回 `risks=[]`，当前 revision 为 `8d857bc95bc20a75`。
 - 规则已写入 Skill 和 AI 录制指南：识别优先，不得因为坐标点击更快而把整条导航流程降级为坐标；最终报告必须列出剩余坐标步骤数量与原因。没有为了验证再次运行该预设。
+
+## 13. DSH 插件公开发布准备
+
+- 包名从 `@local/visionflow-dsh` 改为 `@gewher-41/visionflow-dsh`，许可证采用 MIT，补根目录与插件目录 LICENSE。
+- 移除 `cordis.patch.yml` 中的本机绝对路径。插件自带 `python/mcp_server.py` 和 `skills/`；运行时优先通过 DSH profile 目录（`DSH_PROFILE_DIR` 或 DSH 启动参数中的 profile 路径）定位，找不到时回退到 `VISIONFLOW_HOME`，再回退到 `%USERPROFILE%\Desktop\VisionFlow_Automator`。Python 默认使用 `python`，可通过 `VISIONFLOW_PYTHON` 指定。
+- 在本机 DSH desktop profile 中用 `install_bundle` 安装 `@gewher-41/visionflow-dsh`，返回 `application: applied`。插件进程实际启动命令为 profile 下的 `node_modules/@gewher-41/visionflow-dsh/python/mcp_server.py`，说明自带适配器和 profile 路径解析生效。
+- 新会话重新加载了 `visionflow-script-builder` Skill 和全部 `vf_*` 工具；启动 VisionFlow 0.6.1 后，`vf_ping` 返回 `ok: true`。
+- `npm pack --dry-run` 检查到包内包含 LICENSE、README、cordis.patch.yml、locale、icon、skills、python/mcp_server.py；版本 1.0.0。
+- 新增 `tests/test_dsh_plugin_package.py` 检查公开包名、MIT、无本机绝对路径、自带适配器与根 `mcp_server.py` 一致（4 项通过）。
+- 已生成 `dist/gewher-41-visionflow-dsh-1.0.0.tgz`；先移除本地链接安装，再通过 `install_bundle` 安装该 tarball，返回 `application: applied`。进程命令确认为 profile 下的 `node_modules/@gewher-41/visionflow-dsh/python/mcp_server.py`，`vf_ping` 返回 `ok: true`。
+- 尚未执行实际 `npm publish`，也尚未在干净用户 profile 上测试；发布步骤见 `docs/DSH_插件发布说明.md`。

@@ -1,9 +1,25 @@
 {
-  "name": "@local/visionflow-dsh",
+  "name": "@gewher-41/visionflow-dsh",
   "version": "1.0.0",
-  "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Connects DeepSeek Harness to a running VisionFlow Automator instance for recording, script drafts and replay.",
+  "homepage": "https://github.com/Gewehr-41/VisionFlow_Automator",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Gewehr-41/VisionFlow_Automator.git",
+    "directory": "dsh_plugin/visionflow"
+  },
+  "bugs": {
+    "url": "https://github.com/Gewehr-41/VisionFlow_Automator/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "visionflow",
+    "automation",
+    "mcp"
+  ],
   "exports": {
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
@@ -13,8 +29,13 @@
     "README.md",
     "locale/*.json",
     "icon.svg",
-    "skills"
+    "skills",
+    "python",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "dsh": "^0.3.0-rc.2"
   },

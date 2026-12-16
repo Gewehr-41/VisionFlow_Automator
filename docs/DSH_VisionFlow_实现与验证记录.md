@@ -226,11 +226,11 @@ DSH：0.3.0-rc.3（desktop profile）
 
 ## 13. DSH 插件公开发布准备
 
-- 包名从 `@local/visionflow-dsh` 改为 `@gewehr_41/visionflow-dsh`，与已注册的 npm 用户名 `gewehr_41` 对齐（最初的 `@gewher-41` 拼写已在发布前纠正）；许可证采用 MIT，补根目录与插件目录 LICENSE。
+- 包名从 `@local/visionflow-dsh` 改为 `@gewehr-41/visionflow-dsh`，与已注册的 npm 用户名 `gewehr-41` 对齐（最初的 `@gewher-41` 拼写已在发布前纠正）；许可证采用 MIT，补根目录与插件目录 LICENSE。
 - 移除 `cordis.patch.yml` 中的本机绝对路径。插件自带 `python/mcp_server.py` 和 `skills/`；运行时优先通过 DSH profile 目录（`DSH_PROFILE_DIR` 或 DSH 启动参数中的 profile 路径）定位，找不到时回退到 `VISIONFLOW_HOME`，再回退到 `%USERPROFILE%\Desktop\VisionFlow_Automator`。Python 默认使用 `python`，可通过 `VISIONFLOW_PYTHON` 指定。
-- 在本机 DSH desktop profile 中用 `install_bundle` 安装 `@gewehr_41/visionflow-dsh`，返回 `application: applied`。插件进程实际启动命令为 profile 下的 `node_modules/@gewehr_41/visionflow-dsh/python/mcp_server.py`，说明自带适配器和 profile 路径解析生效。
+- 在本机 DSH desktop profile 中用 `install_bundle` 安装 `@gewehr-41/visionflow-dsh`，返回 `application: applied`。插件进程实际启动命令为 profile 下的 `node_modules/@gewehr-41/visionflow-dsh/python/mcp_server.py`，说明自带适配器和 profile 路径解析生效。
 - 新会话重新加载了 `visionflow-script-builder` Skill 和全部 `vf_*` 工具；启动 VisionFlow 0.6.1 后，`vf_ping` 返回 `ok: true`。
 - `npm pack --dry-run` 检查到包内包含 LICENSE、README、cordis.patch.yml、locale、icon、skills、python/mcp_server.py；版本 1.0.0。
 - 新增 `tests/test_dsh_plugin_package.py` 检查公开包名、MIT、无本机绝对路径、自带适配器与根 `mcp_server.py` 一致（4 项通过）。
-- 已重新生成 `dist/gewehr_41-visionflow-dsh-1.0.0.tgz`；移除旧的 `@gewher-41` 包后，通过 `install_bundle` 安装该 tarball，返回 `application: applied`。进程命令确认为 profile 下的 `node_modules/@gewehr_41/visionflow-dsh/python/mcp_server.py`，`vf_ping` 返回 `ok: true`。
-- npm 账号 `gewehr_41` 已注册，但本机 CLI 仍为 `ENEEDAUTH`；尚未执行实际 `npm publish`，也尚未在干净用户 profile 上测试。发布步骤见 `docs/DSH_插件发布说明.md`。
+- 已重新生成 `dist/gewehr-41-visionflow-dsh-1.0.0.tgz`；移除旧的 `@gewher-41` 包后，通过 `install_bundle` 安装该 tarball，返回 `application: applied`。进程命令确认为 profile 下的 `node_modules/@gewehr-41/visionflow-dsh/python/mcp_server.py`，`vf_ping` 返回 `ok: true`。
+- npm 账号 `gewehr-41` 已注册，但本机 CLI 仍为 `ENEEDAUTH`；尚未执行实际 `npm publish`，也尚未在干净用户 profile 上测试。发布步骤见 `docs/DSH_插件发布说明.md`。

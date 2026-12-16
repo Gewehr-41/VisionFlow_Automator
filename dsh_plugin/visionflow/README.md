@@ -4,7 +4,7 @@ This bundle connects DeepSeek Harness (DSH) to a **running** VisionFlow
 Automator instance on the same Windows machine. It adds the `visionflow`
 MCP tool namespace and the `visionflow-script-builder` skill.
 
-Package: `@gewehr_41/visionflow-dsh` · License: MIT
+Package: `@gewehr-41/visionflow-dsh` · License: MIT
 
 ## Requirements
 
@@ -23,7 +23,7 @@ when the bundle resolves through the DSH profile.
 ### From a package or tarball
 
 1. Install the package with the DSH plugin manager using
-   `@gewehr_41/visionflow-dsh` (or the local package directory), or unpack the
+   `@gewehr-41/visionflow-dsh` (or the local package directory), or unpack the
    release tarball and use **Plugins → Add plugin** to select the extracted
    directory.
 2. Start VisionFlow Automator first, then start DSH.
@@ -88,9 +88,9 @@ expose arbitrary commands/files, or implement a chat UI/desktop controller.
 
 ## Uninstall / disable
 
-Disable or remove the `@gewehr_41/visionflow-dsh` bundle in DSH's Plugins UI.
+Disable or remove the `@gewehr-41/visionflow-dsh` bundle in DSH's Plugins UI.
 The equivalent plugin-manager action is `remove_bundle` with target
-`@gewehr_41/visionflow-dsh`; to disable only the MCP tools, use `set_plugin` on
+`@gewehr-41/visionflow-dsh`; to disable only the MCP tools, use `set_plugin` on
 `include:visionflow-mcp` with `enabled: false`.
 
 VisionFlow's local bridge stops when the GUI exits; a stale endpoint file is

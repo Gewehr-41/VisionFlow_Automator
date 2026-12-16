@@ -26,6 +26,19 @@ Do not edit `saved_*.json`, `icons/`, or the running GUI's files directly.
    actions or anything beyond the user's authorization require confirmation
    before proceeding.
 
+## Preset lifecycle
+
+- `vf_list_templates` lists available template names.
+- `vf_select_preset` switches the active preset for inspection/run. Do not
+  switch while a script is running.
+- `vf_create_preset` creates and selects an empty preset; `vf_duplicate_preset`
+  copies tasks, groups and blueprint; `vf_rename_preset` renames; `vf_delete_preset`
+  removes a named preset. Deleting or renaming is destructive: show the exact
+  name and obtain user confirmation first. Never delete `custom`.
+- For step edits prefer `vf_get_blueprint` + `vf_preview_blueprint` +
+  `vf_commit_blueprint`; it is a whole-graph replacement with validation and
+  revision checks. Do not edit `saved_*.json` directly.
+
 ## Recording and observation
 
 1. Call `vf_start_recording` with the chosen `window_id` and
@@ -147,11 +160,28 @@ this plugin yet; report that limitation instead of claiming the feature.
    DSH repair" is still a manual handoff: the model must call `vf_get_scene`,
    analyze it, and create a new preview draft.
 
+## Scoped input and repair context
+
+- `vf_click`, `vf_drag`, `vf_key` and `vf_move_mouse` send real input only to
+  an explicitly named `window_id` using window-local coordinates. They refuse
+  missing/background windows, out-of-bounds coordinates, and arbitrary text
+  typing. Use them only when the user has authorized this operation.
+- During recording, these tools prepare/finish the action so the recorded
+  sequence includes it without blindly duplicating a low-level event.
+- `vf_repair_context` combines `vf_get_scene` (screenshot, failed steps,
+  execution states, log tail) with `vf_get_blueprint` (tasks, connections,
+  layout). It is read-only: analyze it, produce a new preview draft, obtain
+  confirmation, commit, then run again. It never auto-retries a purchase,
+  challenge, or reward claim.
+
 ## Tool map
 
 - State: `vf_ping`, `vf_project_state`, `vf_list_windows`, `vf_status`
+- Presets: `vf_list_templates`, `vf_select_preset`, `vf_create_preset`,
+  `vf_rename_preset`, `vf_duplicate_preset`, `vf_delete_preset`
 - Run control: `vf_run_script`, `vf_pause_script`, `vf_resume_script`,
-  `vf_get_scene`, `vf_stop_script`
+  `vf_get_scene`, `vf_stop_script`, `vf_repair_context`
+- Scoped game input: `vf_click`, `vf_drag`, `vf_key`, `vf_move_mouse`
 - Blueprint: `vf_get_blueprint`, `vf_preview_blueprint`,
   `vf_commit_blueprint`
 - Recording: `vf_start_recording`, `vf_stop_recording`, `vf_get_recording`,

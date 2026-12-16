@@ -28,6 +28,11 @@ Automator instance on the same Windows machine.
   `vf_run_script` breakpoints. `vf_get_scene` captures the current target
   window plus failed/current step, execution states and a bounded log tail for
   DSH analysis.
+- Preset lifecycle tools cover select/create/rename/duplicate/delete and
+  template listing. Scoped game input (`vf_click`, `vf_drag`, `vf_key`,
+  `vf_move_mouse`) accepts only an explicit visible window and window-local
+  coordinates; `vf_repair_context` returns screenshot + failure + blueprint
+  for a DSH-authored repair draft.
 - The `visionflow-script-builder` skill with operating rules for recording,
   template selection, confirmation, commit and replay.
 - A local filesystem skill provider (custom root only) for that skill.

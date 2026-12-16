@@ -16,6 +16,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pyautogui
 import pygetwindow as gw
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
@@ -32,7 +33,7 @@ from agent_blueprint import (
     validate_blueprint,
 )
 from core.screen import capture_screen
-from tasks import TASKS
+from tasks import TASKS, save_blueprint_graphs, save_blueprint_layouts
 from recorder import Recorder, VK_F9
 
 AGENT_VERSION = "1.0"
@@ -115,7 +116,31 @@ class AgentService:
                 p.get("draft_id"), p.get("expected_revision"), p.get("request_id"))),
             "vf_pause_script": ("pause_script", lambda p: self.pause_script()),
             "vf_resume_script": ("resume_script", lambda p: self.resume_script()),
-            "vf_get_scene": ("get_scene", lambda p: self.get_scene()),
+            "vf_get_scene": ("get_scene", lambda p: self.get_scene(p.get("window_id"))),
+            "vf_select_preset": ("select_preset", lambda p: self.select_preset(
+                p.get("name"))),
+            "vf_create_preset": ("create_preset", lambda p: self.create_preset(
+                p.get("name"), p.get("tasks"))),
+            "vf_rename_preset": ("rename_preset", lambda p: self.rename_preset(
+                p.get("old_name"), p.get("new_name"))),
+            "vf_duplicate_preset": ("duplicate_preset", lambda p: self.duplicate_preset(
+                p.get("source_name"), p.get("target_name"))),
+            "vf_delete_preset": ("delete_preset", lambda p: self.delete_preset(
+                p.get("name"))),
+            "vf_list_templates": ("list_templates", lambda p: self.list_templates()),
+            "vf_click": ("click", lambda p: self.click(
+                p.get("window_id"), p.get("x"), p.get("y"), p.get("button", "left"),
+                p.get("intent", ""))),
+            "vf_drag": ("drag", lambda p: self.drag(
+                p.get("window_id"), p.get("start_x"), p.get("start_y"),
+                p.get("end_x"), p.get("end_y"), p.get("duration", 0.3),
+                p.get("button", "left"), p.get("intent", ""))),
+            "vf_key": ("key", lambda p: self.key(
+                p.get("window_id"), p.get("key"), p.get("intent", ""))),
+            "vf_move_mouse": ("move_mouse", lambda p: self.move_mouse(
+                p.get("window_id"), p.get("x"), p.get("y"), p.get("duration", 0.15))),
+            "vf_repair_context": ("get_repair_context", lambda p: self.get_repair_context(
+                p.get("preset"))),
         }
         if method not in table:
             return {"ok": False, "error": f"未开放的工具：{method}"}
@@ -135,6 +160,8 @@ class AgentService:
                 "template", "recognition_test", "preview_commit",
                 "run_status_stop", "action_fallback", "blueprint_branches",
                 "pause_resume", "breakpoints", "scene_capture",
+                "preset_management",
+                "scoped_game_input", "repair_context",
             ],
             "recording": self.current_recording,
         }
@@ -1091,6 +1118,12 @@ class AgentService:
                 continue
             if event.kind != {"click": "click", "drag": "drag", "key": "key_down"}.get(kind, kind):
                 continue
+            if kind == "key":
+                if (str(event.key) == str(hint.get("key") or "").strip().lower() and
+                        abs(event.timestamp - hint["prepared_at"]) <= 5.0):
+                    matched = event
+                    break
+                continue
             ex, ey, _, _ = self._event_to_local(event, session)
             if abs(ex - local_x) <= 30 and abs(ey - local_y) <= 30 and \
                     abs(event.timestamp - hint["prepared_at"]) <= 5.0:
@@ -1237,7 +1270,11 @@ class AgentService:
             pass
         return {"ok": True, "paused": False, "run_id": self._current_run_id()}
 
-    def _scene_target_window(self):
+    def _scene_target_window(self, window_id=None):
+        if window_id is not None:
+            window = self._find_window(window_id)
+            if window is not None:
+                return window
         target = self._last_run_target or {}
         title = str(target.get("title") or self.window.window_combo.currentText() or "").strip()
         if target.get("window_id"):
@@ -1251,7 +1288,7 @@ class AgentService:
                 return matches[0]
         return None
 
-    def get_scene(self):
+    def get_scene(self, window_id=None):
         worker_thread = getattr(self.window, "worker_thread", None)
         running = self._is_running()
         pause_event = getattr(self.window, "pause_event", None)
@@ -1295,7 +1332,7 @@ class AgentService:
             "log_tail": "\n".join(log_lines),
             "recording": self._recording_summary() if self.current_recording else None,
         }
-        target = self._scene_target_window()
+        target = self._scene_target_window(window_id)
         if target is None:
             result["screenshot_error"] = "没有明确的目标窗口；请先指定窗口并运行或选择目标。"
             return result
@@ -1555,3 +1592,372 @@ class AgentService:
                 pass
             return {"ok": False, "error": f"蓝图提交失败，已回滚内存状态：{exc}",
                     "recoverable": True}
+
+    # ------------------------------------------------------------------
+    # Preset lifecycle helpers
+    # ------------------------------------------------------------------
+    def _valid_preset_name(self, name, allow_custom=False):
+        name = str(name or "").strip()
+        if not name:
+            return None, "预设名不能为空。"
+        if name.startswith("__"):
+            return None, "预设名不能以双下划线开头。"
+        if name == "custom" and not allow_custom:
+            return None, "custom 是内置预设，不能作为新名称。"
+        return name, None
+
+    def _persist_blueprint_files(self):
+        try:
+            save_blueprint_layouts(self.window.blueprint_layouts)
+            save_blueprint_graphs(self.window.blueprint_graphs)
+        except Exception:
+            pass
+
+    def select_preset(self, name):
+        name = str(name or "").strip()
+        if name != "custom" and name not in self.window.mode_tasks:
+            return {"ok": False, "error": f"预设不存在：{name}"}
+        if self._is_running():
+            return {"ok": False, "error": "正在运行脚本，不能切换预设。"}
+        if name == self._current_preset():
+            return {"ok": True, "selected_preset": name, "revision": self._revision()}
+        try:
+            self.window.save_current_tasks()
+            self.window._refresh_mode_combo(name)
+            self.window.mode_combo.blockSignals(True)
+            self.window.mode_combo.setCurrentText(name)
+            self.window.mode_combo.blockSignals(False)
+            self.window.on_mode_selected(name)
+            return {"ok": True, "selected_preset": self._current_preset(),
+                    "revision": self._revision()}
+        except Exception as exc:
+            return {"ok": False, "error": f"切换预设失败：{exc}"}
+
+    def list_templates(self):
+        try:
+            names = sorted(path.stem for path in Path(paths.ICON_DIR).glob("*.png"))
+        except Exception as exc:
+            return {"ok": False, "error": f"读取模板目录失败：{exc}"}
+        return {"ok": True, "templates": names, "count": len(names)}
+
+    def create_preset(self, name, tasks=None):
+        if self._is_running():
+            return {"ok": False, "error": "正在运行脚本，不能创建预设。"}
+        name, error = self._valid_preset_name(name)
+        if error:
+            return {"ok": False, "error": error}
+        if name in self.window.mode_tasks:
+            return {"ok": False, "error": f"预设已存在：{name}"}
+        if tasks is not None and not isinstance(tasks, list):
+            return {"ok": False, "error": "tasks 必须是数组或省略。"}
+        try:
+            self.window.save_current_tasks()
+            self.window.mode_tasks[name] = copy.deepcopy(tasks or [])
+            self.window.deleted_preset_names.discard(name)
+            self.window.blueprint_layouts.pop(name, None)
+            self.window.blueprint_graphs.pop(name, None)
+            self.window._refresh_mode_combo(name)
+            self.window.mode_combo.blockSignals(True)
+            self.window.mode_combo.setCurrentText(name)
+            self.window.mode_combo.blockSignals(False)
+            self.window.on_mode_selected(name)
+            self.window._save_presets()
+            return {"ok": True, "preset": name, "selected_preset": self._current_preset(),
+                    "step_count": len(self.window.mode_tasks[name])}
+        except Exception as exc:
+            return {"ok": False, "error": f"创建预设失败：{exc}"}
+
+    def rename_preset(self, old_name, new_name):
+        if self._is_running():
+            return {"ok": False, "error": "正在运行脚本，不能重命名预设。"}
+        old_name = str(old_name or "").strip()
+        new_name, error = self._valid_preset_name(new_name)
+        if error:
+            return {"ok": False, "error": error}
+        if old_name == "custom":
+            return {"ok": False, "error": "custom 不能重命名。"}
+        if old_name not in self.window.mode_tasks:
+            return {"ok": False, "error": f"预设不存在：{old_name}"}
+        if new_name in self.window.mode_tasks:
+            return {"ok": False, "error": f"新名称已存在：{new_name}"}
+        try:
+            current = self._current_preset()
+            self.window.save_current_tasks()
+            self.window.mode_tasks[new_name] = self.window.mode_tasks.pop(old_name)
+            self.window.mode_group_metadata[new_name] = self.window.mode_group_metadata.pop(old_name, {})
+            self.window.mode_fallback_steps[new_name] = self.window.mode_fallback_steps.pop(old_name, [])
+            if old_name in self.window.blueprint_layouts:
+                self.window.blueprint_layouts[new_name] = self.window.blueprint_layouts.pop(old_name)
+            if old_name in self.window.blueprint_graphs:
+                self.window.blueprint_graphs[new_name] = self.window.blueprint_graphs.pop(old_name)
+            self.window.deleted_preset_names.discard(new_name)
+            self.window.deleted_preset_names.add(old_name)
+            if current == old_name:
+                self.window._refresh_mode_combo(new_name)
+                self.window.mode_combo.blockSignals(True)
+                self.window.mode_combo.setCurrentText(new_name)
+                self.window.mode_combo.blockSignals(False)
+                self.window.on_mode_selected(new_name)
+            else:
+                self.window._refresh_mode_combo(current)
+            self.window._save_presets()
+            self._persist_blueprint_files()
+            return {"ok": True, "old_name": old_name, "new_name": new_name,
+                    "selected_preset": self._current_preset()}
+        except Exception as exc:
+            return {"ok": False, "error": f"重命名预设失败：{exc}"}
+
+    def duplicate_preset(self, source_name, target_name):
+        if self._is_running():
+            return {"ok": False, "error": "正在运行脚本，不能复制预设。"}
+        source_name = str(source_name or "").strip()
+        target_name, error = self._valid_preset_name(target_name)
+        if error:
+            return {"ok": False, "error": error}
+        if source_name != "custom" and source_name not in self.window.mode_tasks:
+            return {"ok": False, "error": f"源预设不存在：{source_name}"}
+        if target_name in self.window.mode_tasks:
+            return {"ok": False, "error": f"目标预设已存在：{target_name}"}
+        try:
+            self.window.mode_tasks[target_name] = copy.deepcopy(
+                self._tasks_for_preset(source_name))
+            self.window.mode_group_metadata[target_name] = copy.deepcopy(
+                self.window.mode_group_metadata.get(source_name, {}))
+            self.window.mode_fallback_steps[target_name] = copy.deepcopy(
+                self.window.mode_fallback_steps.get(source_name, []))
+            if source_name in self.window.blueprint_layouts:
+                self.window.blueprint_layouts[target_name] = copy.deepcopy(
+                    self.window.blueprint_layouts[source_name])
+            if source_name in self.window.blueprint_graphs:
+                self.window.blueprint_graphs[target_name] = copy.deepcopy(
+                    self.window.blueprint_graphs[source_name])
+            self.window.deleted_preset_names.discard(target_name)
+            self.window._refresh_mode_combo(self._current_preset())
+            self.window._save_presets()
+            self._persist_blueprint_files()
+            return {"ok": True, "source_name": source_name, "target_name": target_name,
+                    "step_count": len(self.window.mode_tasks[target_name])}
+        except Exception as exc:
+            return {"ok": False, "error": f"复制预设失败：{exc}"}
+
+    def delete_preset(self, name):
+        if self._is_running():
+            return {"ok": False, "error": "正在运行脚本，不能删除预设。"}
+        name = str(name or "").strip()
+        if name == "custom":
+            return {"ok": False, "error": "custom 是内置预设，不能删除。"}
+        if name not in self.window.mode_tasks:
+            return {"ok": False, "error": f"预设不存在：{name}"}
+        try:
+            current = self._current_preset()
+            if current == name:
+                self.window._refresh_mode_combo("custom")
+                self.window.mode_combo.blockSignals(True)
+                self.window.mode_combo.setCurrentText("custom")
+                self.window.mode_combo.blockSignals(False)
+                self.window.on_mode_selected("custom")
+            else:
+                self.window.save_current_tasks()
+            self.window.mode_tasks.pop(name, None)
+            self.window.mode_group_metadata.pop(name, None)
+            self.window.mode_fallback_steps.pop(name, None)
+            self.window.blueprint_layouts.pop(name, None)
+            self.window.blueprint_graphs.pop(name, None)
+            self.window.deleted_preset_names.add(name)
+            self.window._refresh_mode_combo(self._current_preset())
+            self.window._save_presets()
+            self._persist_blueprint_files()
+            return {"ok": True, "deleted": name, "selected_preset": self._current_preset()}
+        except Exception as exc:
+            return {"ok": False, "error": f"删除预设失败：{exc}"}
+
+    # ------------------------------------------------------------------
+    # Scoped game input tools (explicit target window only)
+    # ------------------------------------------------------------------
+    def _input_target(self, window_id):
+        window = self._find_window(window_id)
+        if window is None:
+            return None, None, "目标窗口不存在或已关闭。"
+        title = str(getattr(window, "title", "") or "").strip()
+        hwnd = getattr(window, "_hWnd", None)
+        if not title or hwnd is None:
+            return None, None, "目标窗口没有可用句柄或标题。"
+        if not bool(getattr(window, "visible", True)):
+            return None, None, "目标窗口不可见。"
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            user32.ShowWindow(int(hwnd), 5)
+            user32.SetForegroundWindow(int(hwnd))
+            time.sleep(0.15)
+            foreground = int(user32.GetForegroundWindow())
+            if foreground != int(hwnd):
+                length = user32.GetWindowTextLengthW(foreground)
+                buffer = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(foreground, buffer, length + 1)
+                if title.casefold() not in buffer.value.casefold():
+                    return None, None, "目标窗口未能成为前台窗口，已取消输入。"
+        except Exception:
+            pass
+        rect = {
+            "left": int(window.left), "top": int(window.top),
+            "width": max(1, int(window.width)), "height": max(1, int(window.height)),
+        }
+        return window, rect, None
+
+    @staticmethod
+    def _input_xy(rect, x, y):
+        try:
+            x, y = int(x), int(y)
+        except (TypeError, ValueError):
+            return None
+        if not (0 <= x < rect["width"] and 0 <= y < rect["height"]):
+            return None
+        return rect["left"] + x, rect["top"] + y
+
+    def _input_recording_hint(self, window_id, kind, x, y, x2=None, y2=None,
+                              key="", intent=""):
+        sid = self.current_recording
+        session = self.sessions.get(sid) if sid else None
+        if not session or not session["recorder"].running or \
+                str(session.get("window_id")) != str(window_id):
+            return None, None
+        prepared = self.prepare_action(sid, kind, x, y, x2, y2, key, intent)
+        if prepared.get("ok"):
+            return sid, prepared.get("action_id")
+        return sid, None
+
+    def _input_recording_finish(self, sid, action_id, x=None, y=None, x2=None, y2=None,
+                                key="", result=""):
+        if sid and action_id:
+            return self.finish_action(action_id, x, y, x2, y2, key, result)
+        return None
+
+    def click(self, window_id, x, y, button="left", intent=""):
+        window, rect, error = self._input_target(window_id)
+        if error:
+            return {"ok": False, "error": error}
+        screen = self._input_xy(rect, x, y)
+        if screen is None:
+            return {"ok": False, "error": "点击坐标不在目标窗口范围内。"}
+        if button not in ("left", "right", "middle"):
+            return {"ok": False, "error": "button 只能是 left/right/middle。"}
+        sid, action_id = self._input_recording_hint(
+            window_id, "click", int(x), int(y), intent=intent)
+        try:
+            pyautogui.click(screen[0], screen[1], button=button)
+            finish = self._input_recording_finish(
+                sid, action_id, x=int(x), y=int(y), result="vf_click 执行")
+            return {"ok": True, "window_id": str(window_id), "x": int(x), "y": int(y),
+                    "button": button, "screen_position": list(screen),
+                    "recording_session": sid, "recorded_action_id": action_id,
+                    "record_result": finish}
+        except Exception as exc:
+            return {"ok": False, "error": f"点击失败：{exc}"}
+
+    def drag(self, window_id, start_x, start_y, end_x, end_y, duration=0.3,
+             button="left", intent=""):
+        window, rect, error = self._input_target(window_id)
+        if error:
+            return {"ok": False, "error": error}
+        start = self._input_xy(rect, start_x, start_y)
+        end = self._input_xy(rect, end_x, end_y)
+        if start is None or end is None:
+            return {"ok": False, "error": "拖动坐标不在目标窗口范围内。"}
+        if button not in ("left", "right", "middle"):
+            return {"ok": False, "error": "button 只能是 left/right/middle。"}
+        try:
+            duration = max(0.0, min(float(duration), 10.0))
+        except (TypeError, ValueError):
+            duration = 0.3
+        sid, action_id = self._input_recording_hint(
+            window_id, "drag", int(start_x), int(start_y), int(end_x), int(end_y),
+            intent=intent)
+        try:
+            pyautogui.moveTo(start[0], start[1], duration=0.1)
+            pyautogui.mouseDown(button=button)
+            pyautogui.moveTo(end[0], end[1], duration=duration)
+            pyautogui.mouseUp(button=button)
+            finish = self._input_recording_finish(
+                sid, action_id, x=int(start_x), y=int(start_y),
+                x2=int(end_x), y2=int(end_y), result="vf_drag 执行")
+            return {"ok": True, "window_id": str(window_id),
+                    "start": [int(start_x), int(start_y)],
+                    "end": [int(end_x), int(end_y)], "button": button,
+                    "recording_session": sid, "recorded_action_id": action_id,
+                    "record_result": finish}
+        except Exception as exc:
+            return {"ok": False, "error": f"拖动失败：{exc}"}
+
+    def key(self, window_id, key, intent=""):
+        window, rect, error = self._input_target(window_id)
+        if error:
+            return {"ok": False, "error": error}
+        key = str(key or "").strip().lower()
+        if not key or len(key) > 32 or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789_+"
+                                           for ch in key):
+            return {"ok": False, "error": "key 只接受 pyautogui 按键名，例如 enter、esc、a 或 ctrl+c。"}
+        sid, action_id = self._input_recording_hint(
+            window_id, "key", 0, 0, key=key, intent=intent)
+        try:
+            parts = [part for part in key.split("+") if part]
+            if len(parts) > 1:
+                pyautogui.hotkey(*parts)
+            else:
+                pyautogui.press(parts[0] if parts else key)
+            finish = self._input_recording_finish(
+                sid, action_id, key=key, x=0, y=0, result="vf_key 执行")
+            return {"ok": True, "window_id": str(window_id), "key": key,
+                    "recording_session": sid, "recorded_action_id": action_id,
+                    "record_result": finish}
+        except Exception as exc:
+            return {"ok": False, "error": f"按键失败：{exc}"}
+
+    def move_mouse(self, window_id, x, y, duration=0.15):
+        window, rect, error = self._input_target(window_id)
+        if error:
+            return {"ok": False, "error": error}
+        screen = self._input_xy(rect, x, y)
+        if screen is None:
+            return {"ok": False, "error": "鼠标坐标不在目标窗口范围内。"}
+        try:
+            duration = max(0.0, min(float(duration), 10.0))
+            pyautogui.moveTo(screen[0], screen[1], duration=duration)
+            return {"ok": True, "window_id": str(window_id), "x": int(x), "y": int(y)}
+        except Exception as exc:
+            return {"ok": False, "error": f"鼠标移动失败：{exc}"}
+
+    def get_repair_context(self, preset=None):
+        scene = self.get_scene()
+        blueprint = self.get_blueprint(preset or scene.get("preset"))
+        if not blueprint.get("ok"):
+            return blueprint
+        result = {
+            "ok": True,
+            "preset": blueprint["preset"],
+            "run_id": scene.get("run_id"),
+            "running": scene.get("running"),
+            "paused": scene.get("paused"),
+            "current_step": scene.get("current_step"),
+            "execution_states": scene.get("execution_states", {}),
+            "failed_steps": scene.get("failed_steps", []),
+            "failure_link": scene.get("failure_link", ""),
+            "log_tail": scene.get("log_tail", ""),
+            "tasks": blueprint["tasks"],
+            "connections": blueprint["connections"],
+            "layout": blueprint["layout"],
+            "group_metadata": blueprint["group_metadata"],
+            "revision": blueprint["revision"],
+            "blueprint_revision": blueprint["blueprint_revision"],
+            "repair_hint": "先分析 failed_steps 和场景截图；修改 tasks/connections 后调用 "
+                           "vf_preview_blueprint 重新预览，用户确认后再提交；不要自动重试消耗。",
+        }
+        if scene.get("data_base64"):
+            result["data_base64"] = scene["data_base64"]
+            result["mime"] = scene.get("mime", "image/png")
+            result["target"] = scene.get("target")
+            result["width"] = scene.get("width")
+            result["height"] = scene.get("height")
+        if scene.get("screenshot_error"):
+            result["screenshot_error"] = scene["screenshot_error"]
+        return result

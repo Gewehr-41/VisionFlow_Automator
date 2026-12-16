@@ -114,8 +114,10 @@ DSH：0.3.0-rc.2（desktop profile）
 - `python -m unittest tests.test_dsh_agent_bridge`：6 个测试通过（模板裁剪/离线识别、草稿提交/幂等、revision 过期、取消零写入、保存失败回滚、命名预设插入）。
 - `python -m unittest tests.test_dsh_blueprint`：6 个测试通过（条件/循环连接转换、缺失分支与非法循环校验、未知目标拒绝、旧 revision 拒绝、坐标风险、已有预设编辑）。
 - `python -m unittest tests.test_dsh_run_control`：1 个测试通过（步骤执行前断点暂停、继续后完成）。
+- `python -m unittest tests.test_dsh_presets`：3 个测试通过（创建/复制/重命名/切换/删除、非法名称、模板列表）。
+- `python -m unittest tests.test_dsh_game_input`：4 个测试通过（窗口局部坐标换算、越界拒绝、缺失窗口、拒绝任意文本输入）。
 - `python -m unittest tests.test_agent_tools tests.test_recorder_features -v`（隔离 `VF_DATA_DIR`）：27 个测试通过。
-- `python -m unittest discover -s tests -p 'test_*.py'`：1116 个测试全部通过（287 秒）。
+- `python -m unittest discover -s tests -p 'test_*.py'`：1123 个测试全部通过（395 秒）。
 - 新增测试中通过给 `save_presets/save_tasks` 打桩和隔离图标目录，确认测试期间真实 `saved_presets.json`、`saved_tasks.json` 哈希不变。
 
 ## 5. 数据说明（需留意）
@@ -198,3 +200,13 @@ DSH：0.3.0-rc.2（desktop profile）
 - `vf_get_scene` 返回当前/失败步骤、`execution_states`、失败提示、最近 80 行日志和目标窗口截图（仅目标窗口，不抓整个桌面），用于 DSH 重新分析。
 - 核心执行队列的断点测试 `tests.test_dsh_run_control` 已通过：在第二步前暂停，继续后完成；其他桥接/蓝图测试通过。
 - 断点只支持“步骤执行前暂停”，不是单步内部调试；自动生成修复草稿仍未实现，仍需 DSH 主动读取现场、分析、重新预览和提交。
+
+## 11. 预设生命周期、受限键鼠与修复上下文
+
+新增或扩展：
+
+- 预设生命周期：`vf_select_preset`、`vf_create_preset`、`vf_rename_preset`、`vf_duplicate_preset`、`vf_delete_preset`、`vf_list_templates`。删除/重命名是破坏性操作，Skill 要求先获得用户确认；`custom` 不能删除。
+- 受限游戏输入：`vf_click`、`vf_drag`、`vf_key`、`vf_move_mouse`。必须显式传 `window_id`，坐标是窗口局部坐标；工具会确认目标可见、尝试置于前台并拒绝越界坐标；不提供任意文本输入。录制中调用时自动用 `prepare_action`/`finish_action` 关联动作，避免漏记或双记。
+- 修复上下文：`vf_repair_context` 一次返回 `vf_get_scene` 的截图/失败步骤/日志和 `vf_get_blueprint` 的 tasks/connections/layout；只读，不自动重试或修改，需 DSH 分析后重新预览、确认并提交。
+- 单元测试：`tests.test_dsh_game_input` 4 个通过（坐标换算、越界拒绝、缺失窗口、拒绝任意文本输入）；`tests.test_dsh_presets` 3 个通过（创建/复制/重命名/切换/删除、非法名称、模板列表）。
+- 注意：受限输入测试使用 mock，尚未在真实游戏中用 `vf_click`/`vf_key` 做会改变游戏状态的操作；实际使用时应先确认目标窗口、备份进度，并保持强制停止可用。

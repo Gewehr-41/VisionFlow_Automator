@@ -560,3 +560,15 @@ loop（loop_count = 3）
 4. 把 `errors`、`warnings`、`risks` 展示给用户；
 5. 用户确认后再提交，并在安全可重复的任务上验证；
 6. 不为了验证而重复领取奖励、消耗次数或重复挑战。
+
+### 预设管理、受限键鼠与修复现场
+
+- 预设生命周期：`vf_list_templates`、`vf_select_preset`、`vf_create_preset`、
+  `vf_rename_preset`、`vf_duplicate_preset`、`vf_delete_preset`。删除和重命名
+  属于破坏性操作，必须先向用户确认；`custom` 不能删除。
+- 步骤级修改仍优先使用整图蓝图工具：读取 tasks/connections，修改后重新预览。
+- 受限游戏输入：`vf_click`、`vf_drag`、`vf_key`、`vf_move_mouse` 只接受明确
+  `window_id` 和窗口局部坐标；需要目标窗口在前台，拒绝越界坐标和任意文本输入。
+  录制期间调用会自动用 prepare/finish 关联到录制动作。
+- 修复交接：`vf_repair_context` 一次返回失败现场、截图和完整蓝图。AI 分析后
+  生成新的预览草稿，用户确认后再提交和运行；不会自动重试或重复消耗。

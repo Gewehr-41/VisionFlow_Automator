@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QColorDialog, QInputDialog, QMenu, QMessageBox
 
 from blueprint_canvas import BlueprintGroupItem, BlueprintNodeItem
+from nodes import remap_jump_targets
 
 
 def group_inside_focus(group_id, focus_group, parents):
@@ -344,6 +345,9 @@ class BlueprintGroupMixin:
         enter_action.setEnabled(getattr(self, "focus_group", None) != group_id)
         enter_action.triggered.connect(lambda: self.enter_group(group_id))
         toggle_action = menu.addAction("收起组" if group_id not in self.collapsed_groups else "展开组")
+        for label, direction in (("执行顺序前移一组", -1), ("执行顺序后移一组", 1)):
+            action = menu.addAction(label)
+            action.triggered.connect(lambda checked=False, d=direction: self.move_group_execution(group_id, d))
         edit_action = menu.addAction("编辑组设置")
         add_task_action = menu.addAction("新建步骤到此组")
         delete_action = menu.addAction("删除组")
@@ -356,6 +360,62 @@ class BlueprintGroupMixin:
             menu.addSeparator()
             self._add_group_snippet_menu(menu, group_id)
         menu.exec(self.view.mapToGlobal(position))
+
+    def move_group_execution(self, group_id, direction):
+        """交换同层组的执行块，保留显式分支并重编号跳转。"""
+        group_id = str(group_id)
+        parent = self._group_parents().get(group_id)
+        siblings = (self.group_metadata.setdefault("children", {}).setdefault(str(parent), [])
+                    if parent else self.group_metadata.setdefault("order", []))
+        if group_id not in siblings:
+            return
+        position = siblings.index(group_id)
+        target = position + direction
+        if not 0 <= target < len(siblings):
+            return
+        other_id = siblings[target]
+        first_id, second_id = (other_id, group_id) if direction < 0 else (group_id, other_id)
+        first = sorted(set(self._group_all_node_indices(first_id)))
+        second = sorted(set(self._group_all_node_indices(second_id)))
+        if not first or not second:
+            QMessageBox.warning(self, "无法调整顺序", "空组没有可移动的步骤，请先向组中添加步骤。")
+            return
+        if first and second:
+            # 非连续组无法无歧义地交换执行块。
+            if first != list(range(first[0], first[-1] + 1)) or second != list(range(second[0], second[-1] + 1)):
+                QMessageBox.warning(self, "无法调整顺序", "组内步骤在执行列表中不连续，请先整理分组。")
+                return
+            # 跨组显式连线会覆盖列表顺序，需先由用户调整连接。
+            members = set(first + second)
+            ids = {str(self.tasks[i].get("id")): i for i in range(len(self.tasks))}
+            blocks = [set(first), set(second)]
+            for i, task in enumerate(self.tasks):
+                dest = ids.get(str(task.get("flow_next"))) if task.get("flow_next") is not None else None
+                if dest is not None and (i in members or dest in members) and not any(i in block and dest in block for block in blocks):
+                    QMessageBox.warning(self, "请先调整组间连接", "存在连接到组外的普通流程线，请先断开或调整组间连线，再更改执行顺序。条件和循环跳转将保留目标。")
+                    return
+        self._push_history()
+        siblings[position], siblings[target] = siblings[target], siblings[position]
+        first_block, second_block = sorted((first, second), key=lambda block: block[0])
+        first_start, first_end = first_block[0], first_block[-1] + 1
+        second_start, second_end = second_block[0], second_block[-1] + 1
+        old = list(self.tasks)
+        positions = self.layout_data.get("positions", {})
+        # 交换完整区间，并原样保留两组之间及其外部的步骤。
+        ordered = (list(range(first_start)) + list(range(second_start, second_end))
+                   + list(range(first_end, second_start)) + list(range(first_start, first_end))
+                   + list(range(second_end, len(old))))
+        reordered = [old[i] for i in ordered]
+        remap_jump_targets(reordered, {old_index: new for new, old_index in enumerate(ordered)})
+        self.tasks[:] = reordered
+        self.layout_data["positions"] = {
+            str(new): positions.get(str(i), positions.get(i, (80, 80)))
+            for new, i in enumerate(ordered)
+        }
+        # 普通顺序由列表相邻关系产生默认连线，不写入显式 flow_next。
+        # 否则 apply_blueprint 会优先沿旧显式边重排列表，抵消刚执行的组换位。
+        self.refresh()
+        self.save_layout()
 
     def add_group(self, parent_group_id=None, position=None):
         self._push_history()

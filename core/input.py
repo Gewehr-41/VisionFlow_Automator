@@ -35,6 +35,11 @@ def key_up(key):
         _PRESSED_KEYS.discard(str(key).lower())
 
 
+def key_press(key):
+    """按下并释放一个按键。"""
+    pyautogui.press(str(key))
+
+
 def release_all_inputs():
     """紧急停止时释放脚本当前按住的全部键盘按键和鼠标左键，避免键位卡死。"""
     with _PRESSED_KEYS_LOCK:

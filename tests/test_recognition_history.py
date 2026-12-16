@@ -108,11 +108,13 @@ class HistoryWindowTests(unittest.TestCase):
         recognition_debug.set_history_enabled(False)
         recognition_debug.clear()
 
-    def test_show_and_close_toggle_history_recording(self):
-        self.window.show()
-        self.assertTrue(recognition_debug.history_enabled(), "打开调试窗口后应开始记录历史")
-        self.window.close()
-        self.assertFalse(recognition_debug.history_enabled(), "关闭后应停止记录")
+    def test_show_and_close_preserve_independent_recording_switch(self):
+        for enabled in (False, True):
+            recognition_debug.set_history_enabled(enabled)
+            self.window.show()
+            self.assertEqual(recognition_debug.history_enabled(), enabled)
+            self.window.close()
+            self.assertEqual(recognition_debug.history_enabled(), enabled)
 
     def test_history_list_labels_and_click_views_that_frame(self):
         recognition_debug.set_history_enabled(True)

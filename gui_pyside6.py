@@ -89,6 +89,7 @@ from task_widgets import TaskItemDelegate, TaskListWidget, TaskWorker
 from preset_manager import PresetManagerMixin
 from qt_translations import install_qt_translations
 from recognition_debug_window import RecognitionDebugWindow
+import recognition_debug
 from update_ui import (UpdateCheckRunner, UpdateDownloadRunner, ask_update_choice,
                        build_delta_update_helper, build_update_helper, can_auto_update,
                        choose_update_asset, cleanup_update_leftovers,
@@ -673,23 +674,39 @@ class BlueprintWindow(BlueprintGroupMixin, BlueprintInteractionMixin,
         self.sync_positions()
 
     def copy_selected(self):
-        selected = [item for item in self.scene.selectedItems() if isinstance(item, BlueprintNodeItem)]
+        selected = sorted((item for item in self.scene.selectedItems() if isinstance(item, BlueprintNodeItem)), key=lambda item: item.index)
         self.clipboard = [deepcopy(self.tasks[item.index]) for item in selected]
+        self._clipboard_indices = [item.index for item in selected]
 
     def paste_tasks(self):
         if not self.clipboard:
             return
         self._push_history()
         start_index = len(self.tasks)
+        source_indices = getattr(self, "_clipboard_indices", [])
+        index_map = {old: start_index + offset for offset, old in enumerate(source_indices)}
+        id_map = {str(task.get("id")): str(uuid.uuid4()) for task in self.clipboard}
+        copies = []
         for offset, task in enumerate(self.clipboard):
             copied = deepcopy(task)
-            copied["id"] = str(uuid.uuid4())
+            copied["id"] = id_map[str(task.get("id"))]
             copied["description"] = f"{copied.get('description', '步骤')} 副本"
-            copied.pop("flow_next", None)
-            copied.pop("flow_next_disabled", None)
+            target = copied.pop("flow_next", None)
+            if target is not None and str(target) in id_map:
+                copied["flow_next"] = id_map[str(target)]
+            copied.pop("blueprint_bends", None)
+            copied.pop("group_id", None)
+            copied.pop("group_name", None)
+            group_id = self._canvas_default_group()
+            if group_id:
+                copied["group_id"] = group_id
+                copied["group_name"] = self._group_names().get(group_id, group_id)
+            copies.append(copied)
             self.tasks.append(copied)
             self.layout_data.setdefault("positions", {})[str(start_index + offset)] = (80 + offset * 260, 80)
+        remap_jump_targets(copies, index_map)
         self.refresh()
+        self.save_layout()
 
     def delete_selected(self):
         selected = sorted({item.index for item in self.scene.selectedItems() if isinstance(item, BlueprintNodeItem)}, reverse=True)
@@ -1225,11 +1242,16 @@ class BlueprintWindow(BlueprintGroupMixin, BlueprintInteractionMixin,
             return
         old_tasks = list(self.tasks)
         id_to_index = {str(t.get("id")): i for i, t in enumerate(old_tasks) if t.get("id") is not None}
-        incoming = {
-            id_to_index[str(t["flow_next"])]
-            for t in old_tasks
-            if t.get("flow_next") is not None and str(t["flow_next"]) in id_to_index
-        }
+        # 与 _connections() 保持一致，遍历显式边和默认的“下一步”边。
+        # 只遍历显式边会把一条混合流程拆成多段，并改变默认边的目标。
+        successors = {}
+        for index, task in enumerate(old_tasks):
+            target = task.get("flow_next")
+            if target is not None:
+                successors[index] = id_to_index.get(str(target))
+            elif not task.get("flow_next_disabled") and index + 1 < len(old_tasks):
+                successors[index] = index + 1
+        incoming = {target for target in successors.values() if target is not None}
         starts = [i for i in range(len(old_tasks)) if i not in incoming]
         ordered = []
         visited = set()
@@ -1238,8 +1260,7 @@ class BlueprintWindow(BlueprintGroupMixin, BlueprintInteractionMixin,
             while index not in visited:
                 visited.add(index)
                 ordered.append(index)
-                next_id = old_tasks[index].get("flow_next")
-                next_index = id_to_index.get(str(next_id)) if next_id is not None else None
+                next_index = successors.get(index)
                 if next_index is None:
                     break
                 index = next_index
@@ -1464,6 +1485,7 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         self.task_list.itemDoubleClicked.connect(self._on_task_item_double_clicked)
         self.task_list.itemExpanded.connect(self._on_group_expanded_changed)
         self.task_list.itemCollapsed.connect(self._on_group_expanded_changed)
+        self.task_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         # 按钮区已经**全部撤掉**（所有者 2026-10-26："右键菜单有的就不要放到项目列表上了"）：
         # 列表编辑动作（全选/清空/上移/下移/新增组/新增步骤/复制/删除）都在右键菜单里，
         # 面板上只留右上角「工具 ▾」（全局功能入口，右键菜单里没有）。
@@ -1471,34 +1493,50 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         self.task_buttons = []
 
         # 全局工具：不折叠，直接摆在面板上（所有者 2026-10-26：面板空着不如把工具都放出来）
-        # 4 列网格 → 前 4 个工具一行，后续工具在第二行各占 2 列
+        # 常用工具和主要工作入口分两行排列。
         self.tool_buttons = []
         self.tool_actions = {}          # 兼容旧引用：标签 -> 按钮
         tool_specs = [
             ("检查更新", self.check_updates),
-            ("识别调试", self.open_recognition_debug),
-            ("兜底处理", self.open_fallback_editor),
             ("片段", self.open_snippet_menu),
+            ("兜底处理", self.open_fallback_editor),
+            ("开始识别记录", self.toggle_recognition_recording),
             ("打开蓝图流程", self.open_blueprint),
             ("操作录制", self.open_recorder),
+            ("识别调试窗口", self.open_recognition_debug),
         ]
-        tool_grid = QGridLayout()
+        self.tool_specs = tool_specs
+        tool_grid = QVBoxLayout()
         tool_grid.setContentsMargins(0, 0, 0, 0)
-        tool_grid.setHorizontalSpacing(8)
-        tool_grid.setVerticalSpacing(4)
+        tool_grid.setSpacing(4)
+        tool_rows = [QHBoxLayout(), QHBoxLayout()]
+        for row in tool_rows:
+            row.setSpacing(8)
+            tool_grid.addLayout(row)
         for index, (label, handler) in enumerate(tool_specs):
             button = QPushButton(label)
+            if handler == self.toggle_recognition_recording:
+                button.setCheckable(True)
+                button.setStyleSheet("""
+                    QPushButton { background-color: #15803d; color: #ffffff; border: 1px solid #15803d; }
+                    QPushButton:hover { background-color: #166534; }
+                    QPushButton:pressed { background-color: #14532d; }
+                    QPushButton:checked { background-color: #dc2626; color: #ffffff; border: 1px solid #dc2626; }
+                    QPushButton:checked:hover { background-color: #b91c1c; }
+                    QPushButton:checked:pressed { background-color: #7f1d1d; }
+                """)
+                button.setChecked(recognition_debug.history_enabled())
+                button.setText("停止识别记录" if button.isChecked() else label)
+                button.setToolTip("独立控制识别历史记录，关闭调试窗口仍会继续记录。")
             button.clicked.connect(handler)
             # 按钮横向等比拉伸，确保窗口宽度变化时工具入口易于点击。
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             if index < 4:
-                tool_grid.addWidget(button, 0, index)
+                tool_rows[0].addWidget(button, 1)
             else:
-                tool_grid.addWidget(button, 1, (index - 4) * 2, 1, 2)
+                tool_rows[1].addWidget(button, 1)
             self.tool_buttons.append(button)
             self.tool_actions[label] = button
-        for column in range(4):
-            tool_grid.setColumnStretch(column, 1)
         nav = QHBoxLayout()
         workspace_ui.install_search(self, nav)
         task_layout.addLayout(nav)
@@ -3070,6 +3108,14 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
         dialog.exec()
 
     @Slot()
+    def toggle_recognition_recording(self):
+        enabled = not recognition_debug.history_enabled()
+        recognition_debug.set_history_enabled(enabled)
+        button = self.tool_actions["开始识别记录"]
+        button.setChecked(enabled)
+        button.setText("停止识别记录" if enabled else "开始识别记录")
+
+    @Slot()
     def open_recognition_debug(self):
         """打开「识别调试」窗口（单例；独立窗口，可单独移动/关闭）。"""
         window = getattr(self, "recognition_debug_window", None)
@@ -3933,12 +3979,14 @@ class PySide6ScriptWindow(ExecutionControlMixin, TaskListMixin, PresetManagerMix
             self.progress_bar.setFormat("%v / %m 步")
         if state == "failed":
             self._set_status("error", "脚本异常")
-            QMessageBox.warning(self, "脚本异常", "脚本执行过程中发生错误，请查看日志。")
+            if not suppress_dialog:
+                QMessageBox.warning(self, "脚本异常", "脚本执行过程中发生错误，请查看日志。")
         elif self.stop_event.is_set():
             self._set_status("stopped")
         else:
             self._set_status("done")
-            QMessageBox.information(self, "脚本执行完成", "所有步骤已完成，脚本已停止运行。")
+            if not suppress_dialog:
+                QMessageBox.information(self, "脚本执行完成", "所有步骤已完成，脚本已停止运行。")
 
 
 

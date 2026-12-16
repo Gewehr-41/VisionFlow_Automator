@@ -108,24 +108,56 @@ class MainToolbarLayoutTests(unittest.TestCase):
     def test_window_combo_is_bounded(self):
         self.assertLessEqual(self.window.window_combo.maximumWidth(), 420)
 
-    def test_tool_buttons_lay_out_four_plus_two(self):
+    def test_tool_buttons_lay_out_four_plus_three(self):
         buttons = self.window.tool_buttons
-        self.assertEqual(len(buttons), 6)
+        self.assertEqual(len(buttons), 7)
         rows = [(button.y(), button.x()) for button in buttons]
         first_row_y = rows[0][0]
         second_row_y = rows[4][0]
         self.assertGreater(second_row_y, first_row_y, "工具按钮应排成两行")
         self.assertTrue(all(row[0] == first_row_y for row in rows[:4]), "第一行 4 个")
-        self.assertTrue(all(row[0] == second_row_y for row in rows[4:]), "第二行 2 个")
+        self.assertTrue(all(row[0] == second_row_y for row in rows[4:]), "第二行 3 个")
         widths = [button.width() for button in buttons[:4]]
         self.assertLessEqual(max(widths) - min(widths), 2, "同一行按钮应等宽拉伸")
-        self.assertLessEqual(abs(buttons[4].width() - buttons[5].width()), 2,
-                             "第二行两个工具应等宽")
+        self.assertLessEqual(max(button.width() for button in buttons[4:]) - min(button.width() for button in buttons[4:]), 2,
+                             "第二行三个工具应等宽")
 
     def test_tool_buttons_unchanged(self):
         # 所有者 2026-10-27：「打开蓝图流程」与「检查更新」位置互换
         self.assertEqual([button.text() for button in self.window.tool_buttons],
-                         ["检查更新", "识别调试", "兜底处理", "片段", "打开蓝图流程", "操作录制"])
+                         ["检查更新", "片段", "兜底处理", "开始识别记录", "打开蓝图流程", "操作录制", "识别调试窗口"])
+
+    def test_record_button_is_independent_of_debug_window(self):
+        import recognition_debug
+        import numpy as np
+        button = self.window.tool_actions['开始识别记录']
+        self.assertIn('QPushButton:checked', button.styleSheet())
+        self.assertIn('#166534', button.styleSheet())
+        self.assertIn('background-color: #15803d', button.styleSheet())
+        self.assertIn('background-color: #dc2626', button.styleSheet())
+        recognition_debug.set_history_enabled(False)
+        recognition_debug.clear()
+        try:
+            button.click()
+            self.assertTrue(recognition_debug.history_enabled())
+            self.assertTrue(button.isChecked())
+            self.assertEqual(button.text(), '停止识别记录')
+            recognition_debug.record(np.zeros((8, 8, 3), dtype=np.uint8), step_number=1)
+            self.assertEqual(len(recognition_debug.history_snapshot()), 1)
+            self.window.open_recognition_debug()
+            self.window.recognition_debug_window.close()
+            self.assertTrue(recognition_debug.history_enabled())
+            button.click()
+            self.assertFalse(recognition_debug.history_enabled())
+            self.assertFalse(button.isChecked())
+            self.assertEqual(button.text(), '开始识别记录')
+            recognition_debug.record(np.zeros((8, 8, 3), dtype=np.uint8), step_number=2)
+            self.assertEqual(len(recognition_debug.history_snapshot()), 1)
+        finally:
+            recognition_debug.set_history_enabled(False)
+            recognition_debug.clear()
+            button.setChecked(False)
+            button.setText('开始识别记录')
 
 
 class L1GuardTests(unittest.TestCase):

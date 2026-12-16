@@ -8,7 +8,8 @@ from PySide6.QtGui import QShortcut, QKeySequence, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
     QListWidget, QListWidgetItem, QLabel, QMessageBox, QWidget, QCheckBox,
-    QStyle, QToolButton, QFileDialog, QScrollArea, QRubberBand,
+    QStyle, QToolButton, QFileDialog, QScrollArea, QRubberBand, QInputDialog,
+    QAbstractItemView,
 )
 import config
 import recognition_debug
@@ -345,16 +346,107 @@ def floating(owner, running):
 
 def references(host):
     import main
+    from template_assets import FIELDS
     result = {}
     modes = dict(getattr(host, "mode_tasks", {}))
     if hasattr(host, "mode_combo"):
         modes[host.mode_combo.currentText()] = host._capture_task_list()
+    def collect(data, label):
+        if isinstance(data, dict):
+            if data.get('type') == 'event' and not data.get('event_template') and data.get('key'):
+                for name in main.normalize_template_names(data['key']):
+                    result.setdefault(name, set()).add(label)
+            for key, value in data.items():
+                if key in FIELDS:
+                    for name in main.normalize_template_names(value):
+                        result.setdefault(name, set()).add(label)
+                else:
+                    collect(value, label)
+        elif isinstance(data, (list, tuple)):
+            for i, value in enumerate(data):
+                description = value.get('description', '') if isinstance(value, dict) else ''
+                collect(value, f"{label} · {i+1} {description}")
     for mode, tasks in modes.items():
-        for i, task in enumerate(tasks):
-            for field in ("template", "templates", "next_template", "next_templates"):
-                for name in main.normalize_template_names(task.get(field)):
-                    result.setdefault(name, set()).add(f"{mode} · {i+1} {task.get('description', '')}")
+        collect(tasks, mode)
+    for label, attr in (("兜底步骤", "mode_fallback_steps"), ("片段库", "snippets")):
+        collect(getattr(host, attr, {}), label)
+    blueprint = getattr(host, 'blueprint_window', None)
+    if blueprint is not None:
+        collect(blueprint.tasks, "已打开蓝图")
+    for owner in (host, blueprint):
+        if owner is None:
+            continue
+        for attr in ('template_edit', 'next_template_edit', 'click_until_template_edit'):
+            widget = getattr(owner, attr, None)
+            if isinstance(widget, QLineEdit):
+                collect({'template': widget.text()}, "当前编辑字段")
+        for key, widget in getattr(owner, 'special_edits', {}).items():
+            if key in FIELDS and isinstance(widget, QLineEdit):
+                collect({key: widget.text()}, "当前编辑字段")
     return result
+
+
+def rename_library_template(editor, old, new):
+    """Update stored references, open editors, histories and clipboards together."""
+    import tasks
+    from template_assets import rename_template, replace_names, FIELDS
+    host = root(editor)
+    owners = [host]
+    blueprint = getattr(host, 'blueprint_window', None)
+    if blueprint is not None:
+        owners.append(blueprint)
+    containers = [tasks.TASKS, tasks.USER_PRESETS, tasks.SNIPPETS, tasks.FALLBACK_STEPS, tasks.TASK_PRESETS]
+    for owner in owners:
+        for attr in ('mode_tasks', 'mode_fallback_steps', 'snippets', 'blueprint_graphs',
+                     'tasks', 'history', 'redo_history', 'clipboard', 'task_clipboard'):
+            containers.append(getattr(owner, attr, None))
+    # Save all files as a unit from the caller's perspective, restoring bytes on failure.
+    files = [Path(tasks.TASKS_FILE), Path(tasks.PRESETS_FILE), Path(tasks.BLUEPRINT_GRAPH_FILE)]
+    original = {path: path.read_bytes() if path.exists() else None for path in files}
+    def persist():
+        try:
+            mode = host.mode_combo.currentText() or 'custom'
+            host.mode_tasks[mode] = deepcopy(tasks.TASKS)
+            tasks.save_tasks(host.mode_tasks.get('custom', tasks.TASKS))
+            host._save_presets()
+            tasks.save_blueprint_graphs(host.blueprint_graphs)
+        except Exception:
+            for path, content in original.items():
+                if content is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(content)
+            raise
+    rename_template(config.ICON_DIR, old, new, containers, persist)
+    import main
+    main.reload_templates()
+    from PySide6.QtCore import QSignalBlocker
+    for owner in owners:
+        edits = [getattr(owner, attr, None) for attr in
+                 ('template_edit', 'next_template_edit', 'click_until_template_edit')]
+        edits.extend(widget for key, widget in getattr(owner, 'special_edits', {}).items() if key in FIELDS)
+        for widget in edits:
+            if isinstance(widget, QLineEdit):
+                with QSignalBlocker(widget):
+                    widget.setText(replace_names(widget.text(), old, new))
+        if hasattr(owner, '_update_template_preview'):
+            owner._update_template_preview(owner.template_edit.text())
+    # Do not reload editors here, since they may contain unapplied edits.
+    from PySide6.QtWidgets import QTreeWidgetItemIterator
+    from PySide6.QtCore import QSignalBlocker
+    with QSignalBlocker(host.task_list):
+        iterator = QTreeWidgetItemIterator(host.task_list)
+        while iterator.value():
+            item = iterator.value()
+            index = item.data(0, Qt.UserRole + 1)
+            label = item.data(0, Qt.UserRole + 5)
+            if label is not None and isinstance(index, int) and 0 <= index < len(tasks.TASKS):
+                item.setText(0, label)
+                describe_step(host, item, tasks.TASKS[index])
+            iterator += 1
+    host.task_list.viewport().update()
+    if blueprint is not None:
+        blueprint.scene.update()
 
 
 
@@ -502,15 +594,16 @@ def library(editor):
     query.setClearButtonEnabled(True)
     layout.addWidget(query)
     rows = QListWidget()
+    rows.setSelectionMode(QAbstractItemView.ExtendedSelection)
     rows.setIconSize(QSize(100, 52))
     layout.addWidget(rows)
     refs = references(root(editor))
-    info = QLabel("引用统计仅包含预设主步骤的模板和下一模板。")
+    info = QLabel("支持 Ctrl / Shift 多选。删除前会提示引用，确认后永久删除图片文件。")
     info.setWordWrap(True)
     layout.addWidget(info)
     row = QHBoxLayout()
     layout.addLayout(row)
-    unused = QCheckBox("无主步骤引用")
+    unused = QCheckBox("无引用")
     row.addWidget(unused)
 
     def filter_items():
@@ -521,6 +614,8 @@ def library(editor):
 
     def populate(selected=None):
         from collections import Counter
+        refs.clear()
+        refs.update(references(root(editor)))
         rows.clear()
         signatures = {name: tm._template_signature(tpl) for name, tpl in main.templates.items()}
         counts = Counter(signatures.values())
@@ -531,15 +626,59 @@ def library(editor):
             item = QListWidgetItem(QIcon(str(Path(config.ICON_DIR)/(name+".png"))),
                                    f"{name}    {w} × {h}    引用 {len(targets)}{duplicate}")
             item.setData(Qt.UserRole, name)
-            item.setToolTip("\n".join(sorted(targets)) or "无主步骤引用")
+            item.setToolTip("\n".join(sorted(targets)) or "无引用")
             rows.addItem(item)
             if name == selected:
                 rows.setCurrentItem(item)
         filter_items()
 
     def selected():
-        item = rows.currentItem()
-        return item.data(Qt.UserRole) if item and not item.isHidden() else None
+        items = [item for item in rows.selectedItems() if not item.isHidden()]
+        return items[0].data(Qt.UserRole) if len(items) == 1 else None
+
+    def rename():
+        if busy(editor) or not selected():
+            return
+        old = selected()
+        new, accepted = QInputDialog.getText(win, "重命名模板", "新模板名称（不含 .png）", text=old)
+        if not accepted or new == old:
+            return
+        try:
+            rename_library_template(editor, old, new)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(win, "重命名失败", str(exc))
+            return
+        query.clear()
+        unused.setChecked(False)
+        populate(new)
+
+    def delete():
+        if busy(editor):
+            return
+        names = [item.data(Qt.UserRole) for item in rows.selectedItems() if not item.isHidden()]
+        if not names:
+            return
+        current_refs = references(root(editor))
+        affected = [name for name in names if current_refs.get(name)]
+        text = f"确定删除选中的 {len(names)} 个模板？\n\n" + "、".join(names[:20])
+        if len(names) > 20:
+            text += " 等"
+        if affected:
+            text += "\n\n以下模板仍被引用，删除后相关步骤可能识别失败。步骤引用不会被清除。\n"
+            text += "\n".join(f"{name} — " + "、".join(sorted(current_refs[name])[:5]) for name in affected[:10])
+        text += "\n\n确认后将永久删除图片文件，无法撤销。"
+        if QMessageBox.question(win, "删除模板", text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        from template_assets import delete_templates
+        try:
+            delete_templates(config.ICON_DIR, names)
+        except (OSError, ValueError) as exc:
+            main.reload_templates()
+            populate()
+            QMessageBox.warning(win, "删除失败", str(exc))
+            return
+        main.reload_templates()
+        populate()
 
     def edit():
         if selected():
@@ -551,32 +690,43 @@ def library(editor):
                 populate(name)
 
     def load():
-        paths, _ = QFileDialog.getOpenFileNames(win, "导入副本", "", "图片 (*.png *.jpg *.jpeg *.bmp)")
+        if busy(editor):
+            return
+        paths, _ = QFileDialog.getOpenFileNames(win, "导入模板", "",
+            "图片与 ZIP 压缩包 (*.png *.jpg *.jpeg *.bmp *.webp *.zip);;图片 (*.png *.jpg *.jpeg *.bmp *.webp);;ZIP 压缩包 (*.zip)")
         if not paths:
             return
-        folder = Path(config.ICON_DIR)
-        folder.mkdir(parents=True, exist_ok=True)
-        failures = []
-        name = None
-        for path in paths:
-            name = "import_" + uuid4().hex[:12]
-            if not QPixmap(path).save(str(folder/(name+".png")), "PNG"):
-                failures.append(path)
+        from template_assets import import_templates
+        try:
+            imported, failures = import_templates(config.ICON_DIR, paths)
+        except OSError as exc:
+            QMessageBox.warning(win, "导入失败", str(exc))
+            return
         main.reload_templates()
         query.clear()
         unused.setChecked(False)
-        populate(name)
+        populate(imported[-1] if imported else None)
         if failures:
-            QMessageBox.warning(win, "导入失败", "\n".join(failures))
+            QMessageBox.warning(win, "导入结果", f"成功导入 {len(imported)} 张图片。\n\n" + "\n".join(failures[:30]))
 
     def export():
-        if selected():
-            dest, _ = QFileDialog.getSaveFileName(win, "导出模板", selected()+".png", "PNG (*.png)")
+        names = [item.data(Qt.UserRole) for item in rows.selectedItems() if not item.isHidden()]
+        if names:
+            filters = "ZIP 压缩包 (*.zip)" + (";;PNG 图片 (*.png)" if len(names) == 1 else "")
+            dest, file_filter = QFileDialog.getSaveFileName(win, "导出模板", (names[0] if len(names) == 1 else "模板资源")+".zip", filters)
             if dest:
                 import shutil
                 try:
-                    shutil.copyfile(Path(config.ICON_DIR)/(selected()+".png"), dest)
-                except OSError as exc:
+                    if file_filter.startswith('PNG'):
+                        if not dest.lower().endswith('.png'):
+                            dest += '.png'
+                        shutil.copyfile(Path(config.ICON_DIR)/(names[0]+".png"), dest)
+                    else:
+                        from template_assets import export_templates
+                        if not dest.lower().endswith('.zip'):
+                            dest += '.zip'
+                        export_templates(config.ICON_DIR, names, dest)
+                except (OSError, ValueError) as exc:
                     QMessageBox.warning(win, "导出失败", str(exc))
 
     query.textChanged.connect(filter_items)
@@ -584,11 +734,24 @@ def library(editor):
     rows.currentItemChanged.connect(lambda item, old: info.setText(item.toolTip()[:200] if item else ""))
     rows.itemDoubleClicked.connect(win.accept)
     button(row, "导入", load)
-    button(row, "导出", export)
-    button(row, "编辑副本", edit)
-    button(row, "替换当前绑定", win.accept)
-    button(row, "关闭", win.reject)
+    export_button = button(row, "导出", export)
+    edit_button = button(row, "编辑副本", edit)
+    rename_button = button(row, "重命名", rename)
+    delete_button = button(row, "删除所选", delete)
+    bind_button = button(row, "替换当前绑定", win.accept)
+    def update_selection():
+        count = sum(not item.isHidden() for item in rows.selectedItems())
+        rename_button.setEnabled(count == 1)
+        export_button.setEnabled(count > 0)
+        edit_button.setEnabled(count == 1)
+        bind_button.setEnabled(count == 1)
+        delete_button.setEnabled(count > 0)
+        delete_button.setText(f"删除所选（{count}）" if count else "删除所选")
+    rows.itemSelectionChanged.connect(update_selection)
+    query.textChanged.connect(update_selection)
+    unused.toggled.connect(update_selection)
     populate()
+    update_selection()
     if win.exec() and selected() and editor._capture_current_task() and editor._capture_current_task().get("type", "normal") in ("normal", "advanced", "click_until_gone"):
         editor._set_template_binding_widgets([selected()])
         editor._capture_mark_editor_dirty()

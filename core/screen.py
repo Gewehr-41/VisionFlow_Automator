@@ -57,8 +57,12 @@ def to_global_position(local_x, local_y):
     return (rect["left"] + local_x, rect["top"] + local_y)
 
 
-def capture_screen():
+def capture_screen(rect=None):
     """截取当前屏幕画面，优先捕获指定窗口区域；即使窗口在后台也支持识别。"""
+    if rect is not None:
+        screenshot = sct.grab(rect)
+        frame = np.array(screenshot)
+        return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
     if getattr(config, "USE_WINDOW_MODE", False):
         rect = get_window_rect()
         screenshot = sct.grab(rect)

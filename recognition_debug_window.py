@@ -9,7 +9,8 @@
 
 使用方式
 --------
-主界面「识别调试」按钮打开。运行脚本时每 0.4 秒刷新一次；可勾选「暂停刷新」冻结。
+主界面「识别调试窗口」按钮打开。历史采集由「开始识别记录」独立控制。
+运行脚本时每 0.4 秒刷新一次；可勾选「暂停刷新」冻结。
 「立即刷新」手动抓一帧；「清空」清空快照与历史。
 
 执行步骤历史（2026-10-27 新增）
@@ -366,7 +367,7 @@ class RecognitionDebugWindow(QWidget):
     # ---------- 窗口生命周期 ----------
 
     def showEvent(self, event):
-        """重新打开时恢复自动刷新，并开始记录执行步骤历史。"""
+        """重新打开时恢复自动刷新，记录开关由主窗口独立控制。"""
         super().showEvent(event)
         from workspace_ui import fit_desktop
         fit_desktop(self)
@@ -375,14 +376,11 @@ class RecognitionDebugWindow(QWidget):
             return
         if not self._timer.isActive():
             self._timer.start(400)
-        recognition_debug.set_history_enabled(True)
         self._refresh_history_list()
         self.refresh_from_snapshot()
 
     def closeEvent(self, event):
         self._timer.stop()
-        if not self.preview:
-            recognition_debug.set_history_enabled(False)
         super().closeEvent(event)
 
 

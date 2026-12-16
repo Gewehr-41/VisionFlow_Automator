@@ -49,10 +49,10 @@ Do not edit `saved_*.json`, `icons/`, or the running GUI's files directly.
    target window is in scope. Use `vf_stop_recording` or **F9** to stop;
    cancellation, disconnect or an abnormal window must also end recording.
 3. Read the session with `vf_get_recording` in pages. Use
-   `vf_action_image` to inspect `before`/`after` frames. If synthetic input was
-   missed, call `vf_prepare_action` **before** the native action, then
-   `vf_finish_action` with the real position/result; action IDs suppress
-   duplicate recording.
+   `vf_action_image` to inspect `before`/`after` frames. For native DSH input at risk
+   of being missed, call `vf_prepare_action` before input and `vf_finish_action`
+   once afterwards. Never wrap scoped plugin input twice. Mark missing evidence
+   pending and never repeat a costly action to recreate it.
    The `before` frame is taken from the cache `pre_click_seconds` earlier, not
    necessarily the instant before the click. For fast-changing UI choose a
    small `pre_click_seconds` (for example 0.2) and/or inspect the `after` frame.
@@ -90,6 +90,25 @@ Do not edit `saved_*.json`, `icons/`, or the running GUI's files directly.
    explain the reason and risk, or continue converting them to recognition
    where a stable target exists. For completion/loading waits, prefer a
    recognition wait (click disabled) over a long fixed delay.
+
+## Daily preset acceptance
+
+- Start recording before exploration of one-time actions. Define the reset
+  period, baseline, cumulative vs additional goal, resource budget and stop
+  conditions. Recheck progress on restart and before each module.
+- Build a blueprint by default. Give each module a known entry, positive
+  completion evidence, safe exit and bounded recovery. Skip completed items.
+  A missing button alone proves nothing. If a claim or spend is uncertain,
+  verify read-only progress and stop if unresolved. Never blindly resubmit.
+- Recover from known pages or popups within a time and attempt budget.
+  Continue independent modules only after verifying a safe entry screen.
+  Stop on unknown screens. Check that graph edges cannot reset retry limits.
+- Test independent positive frames plus similar, disabled, claimed and hover
+  states. Verify click location. A source-frame self-match is insufficient.
+- Report evidence for fresh, completed, partial, interrupted, slow, offline,
+  popup, insufficient-resource, stale-template and unknown-screen scenarios.
+  Label each live-tested, offline-only, failed or unverified. Do not replay
+  scarce actions for testing. Verify game outcomes even when needs_repair=false.
 
 ## State branches, loops and exception paths
 
@@ -182,15 +201,14 @@ this plugin yet; report that limitation instead of claiming the feature.
 - `vf_repair_context` combines `vf_get_scene` (screenshot, failed steps,
   execution states, log tail) with `vf_get_blueprint` (tasks, connections,
   layout). It is read-only: analyze it, produce a new preview draft, obtain
-  confirmation, commit, then run again. It never auto-retries a purchase,
+  confirmation, commit, then ask before replay. It never auto-retries a purchase,
   challenge, or reward claim.
-- Failure loop: after `vf_run_script`, call `vf_wait_run` (it waits up to the
-  requested budget and suppresses blocking completion dialogs for DSH runs).
-  If `needs_repair` is true, call `vf_repair_context` immediately: VisionFlow
-  has already saved the failed run's target-window scene and blueprint, even if
-  the game screen changes afterwards. Analyze it, create a new preview draft,
-  let the user confirm, commit, then run again. Never loop a paid/rare action
-  automatically.
+- After `vf_run_script`, call `vf_wait_run` and check the run ID.
+  `timed_out=true` means the script was still running at the wait deadline.
+  Inspect `vf_status` for pauses, wait within budget or stop. Never launch a
+  duplicate run. On `needs_repair=true`, fetch `vf_repair_context` promptly,
+  check the evidence and preview a minimal graph change. Confirm commit and
+  replay separately. Standalone runs do not wake DSH automatically.
 
 ## Tool map
 
@@ -198,7 +216,7 @@ this plugin yet; report that limitation instead of claiming the feature.
 - Presets: `vf_list_templates`, `vf_select_preset`, `vf_create_preset`,
   `vf_rename_preset`, `vf_duplicate_preset`, `vf_delete_preset`
 - Run control: `vf_run_script`, `vf_pause_script`, `vf_resume_script`,
-  `vf_get_scene`, `vf_stop_script`, `vf_repair_context`
+  `vf_get_scene`, `vf_wait_run`, `vf_stop_script`, `vf_repair_context`
 - Scoped game input: `vf_click`, `vf_drag`, `vf_key`, `vf_move_mouse`
 - Blueprint: `vf_get_blueprint`, `vf_preview_blueprint`,
   `vf_commit_blueprint`

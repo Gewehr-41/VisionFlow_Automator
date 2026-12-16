@@ -18,7 +18,7 @@
 -------------------------------
 调试窗口可以列出"执行过的步骤"，点步骤号码回看**当时的识别画面**。
 为了不把内存吃爆，历史里不直接存 numpy 帧，而是存 **JPEG 编码后的字节**
-（解码在 GUI 线程按需做）。历史默认关闭，只有调试窗口打开时才记录
+（解码在 GUI 线程按需做）。历史默认关闭，由主界面记录按钮独立控制
 （`set_history_enabled`），避免正常跑脚本时白白付出编码开销。
 """
 import threading
@@ -91,7 +91,7 @@ _CURRENT_STEP_KEY = None  # 同一步骤的多次重试，只保留最后一次�
 
 
 def set_history_enabled(enabled):
-    """调试窗口打开/关闭时调用：打开才记录历史，避免平时额外编码开销。"""
+    """设置独立的识别历史记录开关，不随调试窗口打开或关闭变化。"""
     global _HISTORY_ENABLED
     with _LOCK:
         _HISTORY_ENABLED = bool(enabled)

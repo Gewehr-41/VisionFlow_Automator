@@ -24,6 +24,13 @@ import config
 import main as main_module
 import paths
 import step_types
+from agent_blueprint import (
+    auto_layout,
+    apply_connections,
+    connections_from_tasks,
+    normalize_layout,
+    validate_blueprint,
+)
 from core.screen import capture_screen
 from tasks import TASKS
 from recorder import Recorder, VK_F9
@@ -46,6 +53,8 @@ class AgentService:
         self.current_recording = None
         self.drafts = {}
         self.requests = {}
+        self.blueprint_drafts = {}
+        self.blueprint_requests = {}
         self.templates = {}
         self._recorder = None
         self._recorder_signals = None
@@ -94,6 +103,14 @@ class AgentService:
             "vf_finish_action": ("finish_action", lambda p: self.finish_action(
                 p.get("action_id"), p.get("x"), p.get("y"), p.get("x2"), p.get("y2"),
                 p.get("key", ""), p.get("result", ""))),
+            "vf_get_blueprint": ("get_blueprint", lambda p: self.get_blueprint(
+                p.get("preset"))),
+            "vf_preview_blueprint": ("preview_blueprint", lambda p: self.preview_blueprint(
+                p.get("preset"), p.get("tasks"), p.get("connections"),
+                bool(p.get("create_new", False)), p.get("layout"),
+                p.get("group_metadata"))),
+            "vf_commit_blueprint": ("commit_blueprint", lambda p: self.commit_blueprint(
+                p.get("draft_id"), p.get("expected_revision"), p.get("request_id"))),
         }
         if method not in table:
             return {"ok": False, "error": f"未开放的工具：{method}"}
@@ -111,7 +128,7 @@ class AgentService:
             "capabilities": [
                 "project_state", "windows", "recording", "action_image",
                 "template", "recognition_test", "preview_commit",
-                "run_status_stop", "action_fallback",
+                "run_status_stop", "action_fallback", "blueprint_branches",
             ],
             "recording": self.current_recording,
         }
@@ -1172,3 +1189,238 @@ class AgentService:
         except Exception as exc:
             return {"ok": False, "error": f"停止失败：{exc}"}
         return {"ok": True, "stopped": True, "run_id": run_id or self._current_run_id()}
+
+    # ------------------------------------------------------------------
+    # Blueprint (conditions, loops, exception branches)
+    # ------------------------------------------------------------------
+    def _blueprint_digest(self, preset):
+        payload = {
+            "layout": self.window.blueprint_layouts.get(preset, {}),
+            "graph": self.window.blueprint_graphs.get(preset, {}),
+            "groups": self.window.mode_group_metadata.get(preset, {}),
+        }
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    def get_blueprint(self, preset=None):
+        preset = str(preset or self._current_preset())
+        if preset != "custom" and preset not in self.window.mode_tasks:
+            return {"ok": False, "error": f"预设不存在：{preset}"}
+        tasks = copy.deepcopy(self._tasks_for_preset(preset))
+        existing_layout = self.window.blueprint_layouts.get(preset, {})
+        layout = normalize_layout(None, tasks, existing_layout)
+        return {
+            "ok": True,
+            "preset": preset,
+            "revision": self._revision(),
+            "blueprint_revision": self._blueprint_digest(preset),
+            "tasks": tasks,
+            "connections": connections_from_tasks(tasks),
+            "layout": layout,
+            "group_metadata": copy.deepcopy(self.window.mode_group_metadata.get(preset, {})),
+            "node_count": len(tasks),
+        }
+
+    def preview_blueprint(self, preset, tasks, connections=None, create_new=False,
+                          layout=None, group_metadata=None):
+        preset = str(preset or "").strip()
+        if not preset:
+            return {"ok": False, "error": "preset 不能为空。"}
+        exists = preset == "custom" or preset in self.window.mode_tasks
+        if create_new and preset == "custom":
+            return {"ok": False, "error": "custom 是内置预设，不能按 create_new 新建。"}
+        if create_new and exists:
+            return {"ok": False, "error": f"预设“{preset}”已存在；不能重复创建。"}
+        if not create_new and not exists:
+            return {"ok": False, "error": f"预设“{preset}”不存在；请先创建或使用 create_new。"}
+        if not isinstance(tasks, list) or not tasks:
+            return {"ok": False, "error": "tasks 必须是完整的非空节点数组。"}
+
+        try:
+            raw_tasks = copy.deepcopy(tasks)
+            if connections is None:
+                effective_connections = connections_from_tasks(raw_tasks)
+            elif isinstance(connections, list):
+                effective_connections = copy.deepcopy(connections)
+            else:
+                return {"ok": False, "error": "connections 必须是数组。"}
+            final_tasks, connection_errors = apply_connections(raw_tasks, effective_connections)
+            final_connections = connections_from_tasks(final_tasks)
+            errors, warnings, risks = validate_blueprint(final_tasks, final_connections)
+            errors = list(dict.fromkeys(list(connection_errors) + list(errors)))
+        except Exception as exc:
+            return {"ok": False, "error": f"蓝图分析失败：{exc}"}
+
+        existing_layout = self.window.blueprint_layouts.get(preset, {}) if exists else {}
+        if isinstance(layout, dict):
+            final_layout = normalize_layout(layout, final_tasks, existing_layout)
+        elif exists and len((existing_layout or {}).get("positions", {})) == len(final_tasks):
+            final_layout = normalize_layout(None, final_tasks, existing_layout)
+        else:
+            final_layout = auto_layout(final_tasks)
+        if group_metadata is None:
+            final_groups = copy.deepcopy(self.window.mode_group_metadata.get(preset, {})) if exists else {}
+        elif isinstance(group_metadata, dict):
+            final_groups = copy.deepcopy(group_metadata)
+        else:
+            return {"ok": False, "error": "group_metadata 必须是对象。"}
+
+        draft = {
+            "draft_id": "bdraft_" + uuid.uuid4().hex,
+            "target_preset": preset,
+            "create_new": bool(create_new),
+            "tasks": final_tasks,
+            "connections": final_connections,
+            "layout": final_layout,
+            "group_metadata": final_groups,
+            "errors": errors,
+            "warnings": warnings,
+            "risks": risks,
+            "base_revision": self._revision(),
+            "base_blueprint_revision": self._blueprint_digest(preset) if exists else None,
+            "revision": "brev_" + uuid.uuid4().hex[:16],
+        }
+        self.blueprint_drafts[draft["draft_id"]] = draft
+        target_by_source = {}
+        for connection in final_connections:
+            target_by_source.setdefault(connection["source"], []).append(connection)
+        nodes = []
+        for task in final_tasks:
+            node_id = str(task.get("id"))
+            nodes.append({
+                "id": node_id,
+                "type": task.get("type", "normal"),
+                "type_label": step_types.type_label(task.get("type", "normal")),
+                "description": task.get("description", ""),
+                "enabled": bool(task.get("enabled", True)),
+                "outputs": target_by_source.get(node_id, []),
+            })
+        return {
+            "ok": True,
+            "draft_id": draft["draft_id"],
+            "revision": draft["revision"],
+            "project_revision": draft["base_revision"],
+            "blueprint_revision": draft["base_blueprint_revision"],
+            "target_preset": preset,
+            "create_new": bool(create_new),
+            "nodes": nodes,
+            "connections": final_connections,
+            "layout": final_layout,
+            "errors": errors,
+            "warnings": warnings,
+            "risks": risks,
+            "pending": [],
+            "committable": not errors,
+        }
+
+    def commit_blueprint(self, draft_id, expected_revision, request_id):
+        request_id = str(request_id or "").strip()
+        if not request_id:
+            return {"ok": False, "error": "request_id 不能为空。"}
+        if request_id in self.blueprint_requests:
+            return copy.deepcopy(self.blueprint_requests[request_id])
+        if self._is_running():
+            return {"ok": False, "error": "正在运行脚本，不能修改蓝图。"}
+        if getattr(self.window, "_editor_dirty", False):
+            return {"ok": False, "error": "编辑器有未应用修改，请先应用或放弃。"}
+        blueprint_window = getattr(self.window, "blueprint_window", None)
+        try:
+            if blueprint_window is not None and blueprint_window.isVisible():
+                return {"ok": False, "error": "蓝图窗口正在打开，请先关闭蓝图窗口再提交。"}
+        except Exception:
+            pass
+        draft = self.blueprint_drafts.get(draft_id)
+        if not draft:
+            return {"ok": False, "error": "蓝图草稿不存在或已过期。"}
+        if str(expected_revision) != draft["revision"]:
+            return {"ok": False, "error": "蓝图草稿 revision 已过期，请重新预览。",
+                    "current_revision": draft["revision"]}
+        if draft.get("errors"):
+            return {"ok": False, "error": "蓝图存在错误，不能提交。", "errors": draft["errors"]}
+        target_preset = draft["target_preset"]
+        exists = target_preset == "custom" or target_preset in self.window.mode_tasks
+        if draft["create_new"] and exists:
+            return {"ok": False, "error": f"预设“{target_preset}”已存在，蓝图草稿已失效。"}
+        if not draft["create_new"] and not exists:
+            return {"ok": False, "error": f"预设“{target_preset}”已不存在。"}
+        if self._revision() != draft["base_revision"]:
+            return {"ok": False, "error": "工程在蓝图预览后已变化，请重新读取并预览。"}
+        if (self._blueprint_digest(target_preset) if exists else None) != \
+                draft["base_blueprint_revision"]:
+            return {"ok": False, "error": "蓝图或布局在预览后已变化，请重新读取并预览。"}
+
+        old_mode = self._current_preset()
+        snapshot = {
+            "tasks": copy.deepcopy(TASKS),
+            "mode_tasks": copy.deepcopy(self.window.mode_tasks),
+            "blueprint_layouts": copy.deepcopy(self.window.blueprint_layouts),
+            "blueprint_graphs": copy.deepcopy(self.window.blueprint_graphs),
+            "group_metadata": copy.deepcopy(self.window.mode_group_metadata),
+            "mode": old_mode,
+            "current_index": getattr(self.window, "current_task_index", -1),
+        }
+        try:
+            if target_preset != old_mode:
+                try:
+                    self.window.save_current_tasks()
+                except Exception:
+                    pass
+            if draft["create_new"]:
+                self.window.mode_tasks[target_preset] = []
+                self.window.deleted_preset_names.discard(target_preset)
+            if target_preset != "custom":
+                self.window._refresh_mode_combo(target_preset)
+            if target_preset != old_mode:
+                self.window.mode_combo.blockSignals(True)
+                self.window.mode_combo.setCurrentText(target_preset)
+                self.window.mode_combo.blockSignals(False)
+                self.window.on_mode_selected(target_preset)
+            self.window.save_blueprint_state(
+                target_preset, copy.deepcopy(draft["tasks"]),
+                copy.deepcopy(draft["layout"]), copy.deepcopy(draft["group_metadata"]))
+            self.window.current_task_index = 0 if draft["tasks"] else -1
+            if self.window.current_task_index >= 0:
+                try:
+                    self.window.select_task_index(0)
+                except Exception:
+                    pass
+            result = {
+                "ok": True,
+                "preset": target_preset,
+                "node_count": len(draft["tasks"]),
+                "connection_count": len(draft["connections"]),
+                "warnings": copy.deepcopy(draft["warnings"]),
+                "risks": copy.deepcopy(draft["risks"]),
+                "revision": self._revision(),
+                "blueprint_revision": self._blueprint_digest(target_preset),
+                "request_id": request_id,
+            }
+            self.blueprint_requests[request_id] = copy.deepcopy(result)
+            self.blueprint_drafts.pop(draft_id, None)
+            return result
+        except Exception as exc:
+            try:
+                self.window.mode_tasks.clear()
+                self.window.mode_tasks.update(copy.deepcopy(snapshot["mode_tasks"]))
+                self.window.blueprint_layouts.clear()
+                self.window.blueprint_layouts.update(copy.deepcopy(snapshot["blueprint_layouts"]))
+                self.window.blueprint_graphs.clear()
+                self.window.blueprint_graphs.update(copy.deepcopy(snapshot["blueprint_graphs"]))
+                self.window.mode_group_metadata.clear()
+                self.window.mode_group_metadata.update(copy.deepcopy(snapshot["group_metadata"]))
+                TASKS[:] = copy.deepcopy(snapshot["tasks"])
+                self.window.mode_combo.blockSignals(True)
+                self.window.mode_combo.clear()
+                self.window.mode_combo.addItems(["custom"] + sorted(
+                    name for name in self.window.mode_tasks if name != "custom"))
+                self.window.mode_combo.setCurrentText(snapshot["mode"])
+                self.window.mode_combo.blockSignals(False)
+                self.window.current_task_index = snapshot["current_index"]
+                try:
+                    self.window.refresh_task_list()
+                except Exception:
+                    pass
+            except Exception:
+                pass
+            return {"ok": False, "error": f"蓝图提交失败，已回滚内存状态：{exc}",
+                    "recoverable": True}

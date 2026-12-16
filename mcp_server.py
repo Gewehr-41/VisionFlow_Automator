@@ -171,6 +171,37 @@ TOOLS = [
            "x2": {"type": "integer"}, "y2": {"type": "integer"},
            "key": {"type": "string"}, "result": {"type": "string"}},
           ["action_id"]),
+    _tool("vf_get_blueprint",
+          "读取指定预设的完整蓝图：任务节点、按 id 表示的 connections、布局和分组元数据。"
+          "节点保留原任务字段；条件/循环/事件/选择的跳转字段也可直接编辑。",
+          {"preset": {"type": "string", "description": "预设名；省略为当前预设"}}),
+    _tool("vf_preview_blueprint",
+          "整图预览并校验蓝图草稿：支持 condition（true/false）、loop（body/exit、有限 loop_count）、"
+          "switch（default/case）、event、detour/timeout 失败分支。tasks 是完整节点数组，节点 id 必须稳定；"
+          "connections 使用输出端口名 output/true/false/body/exit/triggered/timeout/event_timeout/"
+          "default/选择分支名。提供 connections 时以其为准，覆盖 tasks 中相应跳转字段。"
+          "只生成草稿，不写工程；errors 非空时不能提交。",
+          {"preset": {"type": "string", "description": "目标预设名"},
+           "tasks": {"type": "array", "minItems": 1, "items": {"type": "object",
+                     "additionalProperties": True},
+                     "description": "完整节点/任务数组；每项含稳定 id、type 及类型所需参数"},
+           "connections": {"type": "array", "items": {"type": "object",
+                           "properties": {"source": {"type": "string"},
+                                          "output": {"type": "string"},
+                                          "target": {"type": "string"}},
+                           "required": ["source", "output", "target"],
+                           "additionalProperties": False},
+                          "description": "按节点 id 表示的连接列表"},
+           "create_new": {"type": "boolean", "description": "为 true 时创建新预设；目标已存在会拒绝"},
+           "layout": {"type": "object", "description": "可选布局：positions 以节点索引字符串为键，另可含 zoom"},
+           "group_metadata": {"type": "object", "description": "可选分组元数据；省略时沿用现有预设"}},
+          ["preset", "tasks"]),
+    _tool("vf_commit_blueprint",
+          "在用户确认蓝图草稿后一次提交整张蓝图（条件、循环、异常分支、布局）；使用预览返回的 revision；"
+          "request_id 用于幂等重试。提交前检查脚本运行、未应用编辑、蓝图窗口、工程/蓝图是否已变化。",
+          {"draft_id": {"type": "string"}, "expected_revision": {"type": "string"},
+           "request_id": {"type": "string"}},
+          ["draft_id", "expected_revision", "request_id"]),
 ]
 
 

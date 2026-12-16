@@ -18,6 +18,12 @@ Automator instance on the same Windows machine.
   project state, window enumeration, recording (start/stop/read/action images,
   template extraction/recognition test), fallback action hints, step preview
   and atomic commit, and script run/status/stop.
+- Blueprint editing tools `vf_get_blueprint`, `vf_preview_blueprint` and
+  `vf_commit_blueprint` expose node graphs with `condition` true/false
+  branches, finite `loop` body/exit branches, switch/event outputs, detour and
+  timeout jumps. Edits are validated (missing templates, non-positive loop
+  counts, bad targets, missing branches warnings) and committed atomically
+  with revision and idempotency checks.
 - The `visionflow-script-builder` skill with operating rules for recording,
   template selection, confirmation, commit and replay.
 - A local filesystem skill provider (custom root only) for that skill.

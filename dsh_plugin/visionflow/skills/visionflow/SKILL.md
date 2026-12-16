@@ -67,6 +67,39 @@ Do not edit `saved_*.json`, `icons/`, or the running GUI's files directly.
 5. Build only finite loops when the repeated segment's start/end state and
    exit condition are explicit. Never create an unbounded replay loop.
 
+## State branches, loops and exception paths
+
+For a daily task or any flow with state checks, do not stop at a linear click
+list. Read and edit the blueprint with `vf_get_blueprint`,
+`vf_preview_blueprint` and `vf_commit_blueprint`:
+
+1. `vf_get_blueprint` returns full `tasks` and `connections`. Keep every node's
+   stable `id`; edit the returned graph instead of rebuilding IDs blindly.
+2. Use node types `condition` (outputs `true`/`false`), `loop` (outputs
+   `body`/`exit`), `switch` (`default`/case outputs), `event` (outputs
+   `triggered`/`timeout`) and the existing `normal`/`delay`/key/click nodes.
+3. Every `condition` needs `condition_templates` (or `condition_template`) and
+   an operator (`any`/`all`/`not`). Every `loop` needs a finite `loop_count`
+   greater than zero and an explicit exit branch. A timeout/failure branch is
+   represented by `timeout_jump_to`, `wait_timeout_jump_to`, `detour_jump_to`
+   or the matching node output; use it instead of an unbounded loop.
+4. Supply `connections` as stable node IDs with port names. When supplied,
+   connections are authoritative and replace the task jump fields; otherwise
+   the returned task jump fields are used. Do not duplicate a branch in both
+   places.
+5. `vf_preview_blueprint` returns `errors`, `warnings`, `risks`, `revision`
+   and `committable`. Never commit when `errors` is non-empty. Show warnings
+   and coordinate-click risks to the user; ask before submitting.
+6. After the user confirms the graph, call `vf_commit_blueprint` with the exact
+   draft revision and a unique `request_id`. Re-read `vf_get_blueprint` and
+   `vf_project_state` after commit.
+
+Do not invent fields that VisionFlow does not execute. In particular, branch
+logic must use the node outputs above; a normal step's retry fields and
+detour/timeout jumps already exist, but arbitrary JSON fields are ignored.
+Breakpoints and "save the live scene for DSH analysis" are not implemented by
+this plugin yet; report that limitation instead of claiming the feature.
+
 ## Preview and commit
 
 1. Call `vf_preview_steps` with the session, target preset, insertion mode
@@ -99,6 +132,8 @@ Do not edit `saved_*.json`, `icons/`, or the running GUI's files directly.
 ## Tool map
 
 - State: `vf_ping`, `vf_project_state`, `vf_list_windows`, `vf_status`
+- Blueprint: `vf_get_blueprint`, `vf_preview_blueprint`,
+  `vf_commit_blueprint`
 - Recording: `vf_start_recording`, `vf_stop_recording`, `vf_get_recording`,
   `vf_action_image`, `vf_prepare_action`, `vf_finish_action`
 - Templates: `vf_extract_template`, `vf_test_recognition`

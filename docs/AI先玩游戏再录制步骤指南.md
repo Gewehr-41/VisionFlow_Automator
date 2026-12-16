@@ -471,3 +471,88 @@ VisionFlow 会把鼠标点击、拖动、按键和点击前后画面转换为动
 - [ ] 提交后重新读取工程确认预设和模板已保存。
 - [ ] 没有为了验证而重复消耗次数/奖励；回放结果与目标次数一致。
 - [ ] 用户数据有备份；测试使用隔离目录，不直接编辑 `saved_*.json`。
+
+---
+
+## 附录：每日任务与蓝图状态分支
+
+线性点击只能处理“每一步都按预期出现”的场景。每日任务通常还会遇到：
+
+- 奖励已经领取；
+- 任务完成但领取按钮消失；
+- 网络错误、加载慢；
+- 弹窗遮挡；
+- 任务失败需要有限重试；
+- 找不到目标或进入未知页面。
+
+这类流程应使用 VisionFlow 的蓝图节点表达，而不是在普通步骤里盲目堆点击。
+
+### 可用节点
+
+| 类型 | 作用 | 输出端口 | 关键字段 |
+|---|---|---|---|
+| `normal` / 识别步骤 | 识别并操作 | `output` | `template`、`timeout`、`retry_count` |
+| `condition` | 根据图像条件分支 | `true` / `false` | `condition_templates`、`condition_operator`、`condition_true_jump_to`、`condition_false_jump_to` |
+| `loop` | 有界循环 | `body` / `exit` | `loop_count`（必须 > 0）、`loop_target`、`loop_exit_target` |
+| `switch` | 多分支选择 | `default` / 各 case | `switch_cases`、`switch_default_jump_to` |
+| `event` | 事件触发/超时 | `triggered` / `timeout` | `event_trigger_target`、`event_timeout_target` |
+| 普通步骤的异常处理 | 失败/超时恢复 | 由字段决定 | `detour_enabled`、`detour_jump_to`、`detour_success_jump_to`、`timeout_jump_to`、`wait_timeout_jump_to` |
+
+推荐结构：
+
+```text
+进入每日任务
+    ↓
+condition：领取按钮出现？
+    ├─ true  → 点击领取 → 验证已领取 → 进入下一项
+    └─ false → condition：已领取标记出现？
+                    ├─ true  → 进入下一项
+                    └─ false → 失败/未知页面 → 有限重试或停止
+```
+
+重试必须有限：
+
+```text
+loop（loop_count = 3）
+    ├─ body → 等待/重新识别 → 再次尝试
+    └─ exit → 仍失败则记录现场、停止该项
+```
+
+### 新增蓝图工具
+
+1. `vf_get_blueprint`：读取指定预设的完整 `tasks`、以节点 id 表示的
+   `connections`、布局和分组元数据。
+2. `vf_preview_blueprint`：提交完整节点数组和连接列表，返回
+   `draft_id`、`revision`、`errors`、`warnings`、`risks`、`committable`。
+   - 提供 `connections` 时，它覆盖 `tasks` 中相应的跳转字段；
+   - 节点 id 必须稳定且唯一；
+   - 检查条件模板、条件运算符、循环次数的有限性、分支目标是否存在、连接端口是否合法；
+   - 坐标点击、缺少分支、未连接超时等会作为风险或警告返回。
+3. `vf_commit_blueprint`：用户确认后，用 `draft_id`、精确 `revision` 和
+   唯一 `request_id` 一次提交蓝图、布局和分组元数据；校验脚本运行状态、
+   编辑器未应用修改、蓝图窗口、工程旧版本和蓝图旧版本，失败时回滚内存状态。
+
+### 本插件当前的能力边界
+
+已支持：
+
+- 通过 `vf_preview_blueprint`/`vf_commit_blueprint` 创建和编辑条件、循环、
+  switch/event 节点与连接；
+- 在提交前校验有限循环、条件分支、超时/失败跳转和固定坐标风险；
+- 以 revision 和 `request_id` 防止过期提交与重复提交。
+
+尚未实现：
+
+- 运行中断点、暂停在指定节点并保存现场画面；
+- 自动把失败现场交给 DSH 重新分析并生成修复草稿；
+- 任意字段的执行语义（只能使用 VisionFlow 引擎真正认识的字段）；
+- 无障碍地保证任意复杂蓝图的执行正确性；必须用测试账号或安全任务验证。
+
+因此，制作每日任务脚本时：
+
+1. 先用线性录制收集稳定的操作和模板；
+2. 用 `vf_get_blueprint` 读取现有预设；
+3. 用 `vf_preview_blueprint` 增加 `condition`/`loop`/超时失败分支；
+4. 把 `errors`、`warnings`、`risks` 展示给用户；
+5. 用户确认后再提交，并在安全可重复的任务上验证；
+6. 不为了验证而重复领取奖励、消耗次数或重复挑战。

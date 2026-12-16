@@ -112,8 +112,9 @@ DSH：0.3.0-rc.2（desktop profile）
 ## 4. 自动化测试
 
 - `python -m unittest tests.test_dsh_agent_bridge`：6 个测试通过（模板裁剪/离线识别、草稿提交/幂等、revision 过期、取消零写入、保存失败回滚、命名预设插入）。
+- `python -m unittest tests.test_dsh_blueprint`：6 个测试通过（条件/循环连接转换、缺失分支与非法循环校验、未知目标拒绝、旧 revision 拒绝、坐标风险、已有预设编辑）。
 - `python -m unittest tests.test_agent_tools tests.test_recorder_features -v`（隔离 `VF_DATA_DIR`）：27 个测试通过。
-- `python -m unittest discover -s tests -p 'test_*.py'`：1121 个测试全部通过（212 秒）。
+- `python -m unittest discover -s tests -p 'test_*.py'`：1115 个测试全部通过（249 秒）。
 - 新增测试中通过给 `save_presets/save_tasks` 打桩和隔离图标目录，确认测试期间真实 `saved_presets.json`、`saved_tasks.json` 哈希不变。
 
 ## 5. 数据说明（需留意）
@@ -165,3 +166,26 @@ DSH：0.3.0-rc.2（desktop profile）
   6. 关闭自律奖励结算（点击空白，坐标步骤）
 - 模板：`29.png` 至 `33.png`；`战役推进` 模板阈值设为 0.95（其负样本在战役页误匹配 0.9291）。其余模板正样本均为 1.0，测试负样本为 0.32~0.65。
 - 提交时 `custom` 预设已是 0 步；本次只新增 `少女前线2首领挑战自律`，没有覆盖/恢复旧的自定义步骤。后续如需恢复旧的自定义步骤，应先确认后再操作。
+
+## 9. 蓝图条件、循环与异常分支工具
+
+新增工具：
+
+- `vf_get_blueprint`：读取目标预设的完整任务节点、以节点 id 表示的连接、布局和分组元数据。
+- `vf_preview_blueprint`：整图预览条件/循环/switch/event/detour/timeout 分支；返回 `errors`、`warnings`、`risks`、`revision` 和 `committable`。连接端口支持 `output`、`true`/`false`、`body`/`exit`、`switch` 的 case/default、`triggered`/`timeout`、`event_timeout` 等。
+- `vf_commit_blueprint`：用户确认后一次提交蓝图、布局和分组；检查脚本运行中、编辑器未应用、蓝图窗口打开、工程 revision 和蓝图 revision 变化；失败回滚内存状态。
+
+校验规则包括：
+
+- 节点 id 必须存在且唯一，类型必须是 VisionFlow 已知类型；
+- `condition` 必须有条件模板，`condition_operator` 只能是 `any`/`all`/`not`；
+- `loop` 的 `loop_count` 必须是整数且大于 0；缺少 body/exit 或条件/事件缺少分支时返回警告；
+- 连接目标必须存在、输出端口必须存在、同一输出不能重复连接；
+- 检查节点类型字段与跳转目标是否越界；固定坐标点击作为风险返回；
+- 从入口不可达的节点作为警告返回。
+
+当前边界：
+
+- 实现了蓝图节点/连线/布局的读取、预览和原子提交；没有实现运行中断点与“暂停并保存现场”。
+- 失败后交给 DSH 重新分析并生成修复草稿仍未接通；目前需要 DSH 读取蓝图、重新预览并提交。
+- 本次蓝图工具只做了服务层/适配器测试，尚未在真实 DSH 会话中重启 VisionFlow 后重新调用（当前用户实例仍是修改前加载的服务）。
